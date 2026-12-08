@@ -1,6 +1,6 @@
 # Local development and deployment
 
-VERITY is one process. It does not use Kubernetes, Redis, Kafka, or a job queue. SQLite is the local database. PostgreSQL is the intended shared database. This environment did not have PostgreSQL or Docker, so the PostgreSQL path is unverified.
+VERITY is one process. It does not use Kubernetes, Redis, Kafka, or a job queue. SQLite is the local database. PostgreSQL is the shared database used by the container. The API does not authenticate callers. The container layout is one host, not a production SOC control.
 
 ## Local workflow
 
@@ -22,7 +22,7 @@ Settings come from the environment and from `.env`. The prefix is `VERITY_`. `.e
 | Data | Location |
 | --- | --- |
 | Dataset, model, alert, ground truth, investigation, and experiment rows | `VERITY_DATABASE_URL` |
-| Prepared flow frames (`flows.pkl`) and model files (`.joblib`) | `VERITY_ARTIFACT_DIR` |
+| Prepared flow frames (`flows.csv`) and model files (`.joblib`) | `VERITY_ARTIFACT_DIR` |
 | Source CSVs | `VERITY_DATA_DIR` |
 | Log file | `VERITY_LOG_DIR/verity.log` |
 
@@ -40,20 +40,52 @@ Each repository method commits its own change. An explanation failure after `sav
 | `GET /api/v1/health/ready` | `SELECT 1` succeeded. HTTP 503 when it did not. |
 | `GET /api/v1/health` | Same database check as readiness. |
 
-## Compose
+## One-host container
 
-`docker-compose.yml` starts PostgreSQL 16 and the API. The image installs `.[postgres]` (`psycopg`) at build time. It does not copy `.env`, CSVs, or artifacts. The container entrypoint runs `alembic upgrade head` and then Uvicorn. Compose publishes the API on `127.0.0.1:8741` and mounts `./artifacts`, `./data`, and `./logs`. The database password in that file is a local default. Change it before the machine is shared.
+`docker-compose.yml` starts PostgreSQL 16 and the API. The image installs the hashed files `requirements/build.txt` and `requirements/runtime.txt`, then the application with `--no-deps`. It does not copy `.env`, CSVs, artifacts, or a database password. The entrypoint checks that the artifact, data, and log directories are writable, runs `alembic upgrade head`, and replaces itself with Uvicorn. A migration error is redacted before it is printed.
 
-The host directories must be writable by uid `10001`. The image was not built in this environment.
+Compose publishes the API on `127.0.0.1:8741`. PostgreSQL has no published host port. These mounts survive a container restart:
+
+| Mount | Container path | Contents |
+| --- | --- | --- |
+| `./artifacts` | `/app/artifacts` | `flows.csv` frames and `.joblib` models |
+| `./data` | `/app/data` | Source CSVs the API is allowed to read |
+| `./logs` | `/app/logs` | `verity.log` |
+| volume `verity_pg` | `/var/lib/postgresql/data` | PostgreSQL data |
+
+The API user is uid `10001`. The host directories must be writable by that user. The database password is `VERITY_POSTGRES_PASSWORD`. Compose refuses to start when it is unset. Keep the password URL-safe. Do not put it in the image or in a committed file.
 
 ```bash
+export VERITY_POSTGRES_PASSWORD='replace-with-a-url-safe-password'
+export VERITY_POSTGRES_USER=verity
+export VERITY_POSTGRES_DB=verity
+mkdir -p artifacts data logs
+sudo chown -R 10001:10001 artifacts data logs
 docker compose up --build
 ```
 
-PostgreSQL compatibility of the schema has not been executed here. The models use `String`, `JSON`, `DateTime(timezone=True)`, and foreign keys. Dataset ids are 64 characters so a configured id fits in `VARCHAR(64)` as well as in SQLite. A future check is:
+After the API health check is passing:
+
+```bash
+curl -sS http://127.0.0.1:8741/api/v1/health/live
+curl -sS http://127.0.0.1:8741/api/v1/health/ready
+docker compose exec db pg_isready -U verity -d verity
+docker compose exec api python -c "from pathlib import Path; path = Path('/app/artifacts') / 'write-probe.txt'; path.write_text('ok', encoding='utf-8'); print(path.read_text(encoding='utf-8')); path.unlink()"
+```
+
+`/health/live` does not touch the database. `/health/ready` runs `SELECT 1` and returns HTTP 503 when that fails. The write probe confirms the model-artifact directory is writable, then removes the probe file.
+
+Stop and remove the containers with `docker compose down`. The named database volume and the host directories remain. `docker compose down -v` deletes the database volume.
+
+The image was not built in this environment. `docker` was not installed and `/var/run/docker.sock` was absent. See [the deployment verification report](reports/deployment-verification.md).
+
+The models use `String`, `JSON`, `DateTime(timezone=True)`, and foreign keys. Dataset ids are 64 characters so a configured id fits in `VARCHAR(64)` as well as in SQLite. PostgreSQL 16.16 accepted this schema on 8 December 2026. The Docker image was not built, and `pytest` was not pointed at PostgreSQL. Repeat the schema check with:
 
 ```bash
 pip install -e ".[postgres]"
 VERITY_DATABASE_URL=postgresql+psycopg://verity:verity@127.0.0.1:5432/verity alembic upgrade head
-pytest
+VERITY_DATABASE_URL=postgresql+psycopg://verity:verity@127.0.0.1:5432/verity alembic downgrade base
+VERITY_DATABASE_URL=postgresql+psycopg://verity:verity@127.0.0.1:5432/verity alembic upgrade head
 ```
+
+`pytest` keeps its SQLite files. Pointing `VERITY_DATABASE_URL` at PostgreSQL does not retarget those tests. The 9:19 pm IST check used empty databases named `verity_pgcheck` and `verity_pgapi`, not the Compose database name above.
