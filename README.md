@@ -74,6 +74,7 @@ Settings use the `VERITY_` prefix. `.env` stays local.
 | `VERITY_REVIEW_CONFIDENCE` | Default `0.55` |
 | `VERITY_LLM_PROVIDER` | `template` (default) or `openai_compatible` |
 | `VERITY_LLM_API_KEY` | HTTP provider only. Empty for local use |
+| `VERITY_LLM_MAX_RETRIES` | `0` to `2`. Default `1`. See `docs/explanation.md` |
 
 SQLite is created on startup when `VERITY_AUTO_CREATE_TABLES` is true. For a migration-managed database:
 

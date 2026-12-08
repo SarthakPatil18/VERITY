@@ -21,5 +21,6 @@ def build_explanation_provider(settings: Settings):
             api_key=settings.llm_api_key,
             model=settings.llm_model,
             timeout=settings.llm_timeout_seconds,
+            max_retries=settings.llm_max_retries,
         )
     raise VerityError(f"Unknown explanation provider '{settings.llm_provider}'.")

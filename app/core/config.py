@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     llm_api_key: str | None = None
     llm_model: str = ""
     llm_timeout_seconds: float = 30.0
+    llm_max_retries: int = 1
 
     log_dir: Path = Field(default=Path("./logs"))
 
@@ -55,6 +56,20 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"VERITY_MAX_REQUERY_ROUNDS must be between 0 and {ABSOLUTE_MAX_REQUERY_ROUNDS}."
             )
+        return value
+
+    @field_validator("llm_max_retries")
+    @classmethod
+    def cap_explanation_retries(cls, value: int) -> int:
+        if value < 0 or value > 2:
+            raise ValueError("VERITY_LLM_MAX_RETRIES must be between 0 and 2.")
+        return value
+
+    @field_validator("llm_timeout_seconds")
+    @classmethod
+    def positive_llm_timeout(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("VERITY_LLM_TIMEOUT_SECONDS must be positive.")
         return value
 
     @field_validator("finalize_confidence", "review_confidence")

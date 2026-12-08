@@ -89,15 +89,15 @@ A saved model is a joblib file. Loading it checks the schema version, the featur
 
 Explanation runs only after `save_verdict` commits. A provider failure records `explanation_error` and leaves the verdict. The explanation schema has no verdict field. If a provider returns one, it is discarded and noted.
 
-The default provider is `template`. It is deterministic and is not a language model. It cites the largest absolute logistic contributions. Set `VERITY_LLM_PROVIDER=openai_compatible` plus base URL, API key, and model name to use an OpenAI-compatible HTTP API. The key is an environment variable, is sent only as a header, and is redacted from log lines.
+The default provider is `template`. It is deterministic and is not a language model. It cites the largest absolute logistic contributions. Set `VERITY_LLM_PROVIDER=openai_compatible` plus base URL, API key, and model name to use an OpenAI-compatible HTTP API. The key is an environment variable, is sent only as a header, and is redacted from log lines. Timeouts and HTTP 429, 500, 502, 503, and 504 are retried at most twice (`VERITY_LLM_MAX_RETRIES`, 0 to 2). Other HTTP errors and invalid JSON are not retried. Provider errors name the failure type and do not include the key or the response body. See `docs/explanation.md`.
 
-Evidence strings are sanitized and wrapped in `<untrusted_evidence>`. The system instruction says not to follow instructions found there. Unknown feature names and unknown evidence ids are removed from the structured explanation.
+The finished case (verdict, scores, contributions, allowed feature names) stays outside `<untrusted_evidence>`. Only retrieved field values go inside that block, after control characters and a forged closing delimiter are removed. The system instruction says not to follow instructions found there. Unknown feature names and unknown evidence ids are removed from the structured explanation. After generation, the controller restores the saved verdict fields and the evidence list.
 
 Fidelity Gap, defined in `app/evaluation/faithfulness.py` and ADR 0005:
 
 `FG = CFI - IFI`
 
-IFI is the mean absolute change in calibrated P(MALICIOUS) when each cited feature is replaced, one at a time, by its training-set median. CFI is the same mean for an equal-sized control set: non-cited features with the smallest absolute logistic coefficients. `FG < 0` means the cited features move the prediction more than the controls. The gap is undefined without a calibrator or without a cited model feature. Naming a column is not, by itself, evidence of faithfulness.
+IFI is the mean absolute change in calibrated P(MALICIOUS) when each cited feature is replaced, one at a time, by its training-set median. CFI is the same mean for an equal-sized control set: non-cited features with the smallest absolute logistic coefficients. `FG < 0` means the cited features move the prediction more than the controls. The gap is undefined without a calibrator, without a cited model feature, without a remaining control, or without a training median. A one-feature addition (setting a trained feature to a supplied value) is a separate diagnostic and is unsupported for a name the model was not trained on. Naming a column, or a template that cites the largest coefficients, is not a measured claim of faithfulness.
 
 ## Persistence
 

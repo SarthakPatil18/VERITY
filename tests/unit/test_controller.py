@@ -445,7 +445,13 @@ def test_explanation_failure_does_not_drop_the_verdict() -> None:
     assert record.explanation is None
     assert record.explanation_error == "timed out"
     assert repo.events.index("verdict") < repo.events.index("explanation_error")
-    assert repo.saved[record.investigation_id].verdict == "MALICIOUS"
+    saved = repo.saved[record.investigation_id]
+    assert saved.verdict == "MALICIOUS"
+    assert record.verdict == saved.verdict
+    assert record.predicted_label == saved.predicted_label
+    assert record.calibrated_confidence == saved.calibrated_confidence
+    assert record.raw_scores == saved.raw_scores
+    assert record.evidence_ids == saved.evidence_ids
 
 
 def test_no_requery_condition_refers_borderline_cases() -> None:
@@ -589,6 +595,8 @@ def test_explanation_cannot_replace_score_or_verdict() -> None:
     assert record.calibrated_confidence == 0.96
     assert record.raw_scores == saved.raw_scores
     assert record.predicted_label == "MALICIOUS"
+    assert record.evidence_ids == saved.evidence_ids
+    assert record.evidence == saved.evidence
 
 
 def test_a_present_endpoint_can_still_be_retrieved_when_the_other_is_missing() -> None:

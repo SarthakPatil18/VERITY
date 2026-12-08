@@ -104,6 +104,76 @@ def _control_features(
     return pool[:count]
 
 
+def feature_perturbation(
+    predictor: PredictionService,
+    features: Mapping[str, float | None],
+    name: str,
+    *,
+    mode: str,
+    addition_value: float | None = None,
+) -> dict:
+    """One diagnostic change to a single feature.
+
+    Removal replaces a trained feature with its training median. That is the
+    step inside the fidelity gap. Addition replaces a trained feature with
+    ``addition_value`` and is unsupported for a name the model was not trained
+    on. Neither mode changes the stored verdict or the fidelity-gap formula.
+    """
+    metadata = predictor.metadata
+    names = list(metadata["feature_names"])
+    medians = metadata.get("feature_medians") or {}
+    original = predictor.predict_probability_malicious(features)
+    if name not in names:
+        return {
+            "supported": False,
+            "mode": mode,
+            "feature": name,
+            "reason": "feature_not_in_model",
+            "delta": 0.0 if original is not None else None,
+            "original_probability_malicious": None if original is None else float(original),
+            "perturbed_probability_malicious": None if original is None else float(original),
+        }
+    if mode == "removal":
+        if name not in medians:
+            return _unsupported(mode, name, "missing_training_median", original)
+        replacement = float(medians[name])
+    elif mode == "addition":
+        if addition_value is None or not np.isfinite(addition_value):
+            return _unsupported(mode, name, "addition_value_required", original)
+        replacement = float(addition_value)
+    else:
+        return _unsupported(mode, name, "unknown_perturbation_mode", original)
+    if original is None:
+        return _unsupported(mode, name, "uncalibrated_model", original)
+    perturbed = dict(features)
+    perturbed[name] = replacement
+    updated = predictor.predict_probability_malicious(perturbed)
+    if updated is None:
+        return _unsupported(mode, name, "uncalibrated_model", original)
+    return {
+        "supported": True,
+        "mode": mode,
+        "feature": name,
+        "reason": None,
+        "replacement": replacement,
+        "delta": abs(float(original) - float(updated)),
+        "original_probability_malicious": float(original),
+        "perturbed_probability_malicious": float(updated),
+    }
+
+
+def _unsupported(mode: str, name: str, reason: str, original: float | None) -> dict:
+    return {
+        "supported": False,
+        "mode": mode,
+        "feature": name,
+        "reason": reason,
+        "delta": None,
+        "original_probability_malicious": None if original is None else float(original),
+        "perturbed_probability_malicious": None,
+    }
+
+
 def _undefined(reason: str, cited: list[str]) -> dict:
     return {
         "defined": False,

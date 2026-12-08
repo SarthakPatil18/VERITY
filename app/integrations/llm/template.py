@@ -6,6 +6,7 @@ reported as an LLM explanation.
 
 from __future__ import annotations
 
+from app.core.security import sanitize_untrusted_text
 from app.schemas.explanation import Explanation, ExplanationInput
 
 
@@ -17,9 +18,17 @@ class TemplateExplanationProvider:
         ranked = sorted(contributions, key=lambda name: abs(contributions[name]), reverse=True)
         allowed = set(packet.allowed_features)
         cited = [name for name in ranked if name in allowed][:5]
-        relationships = sorted({str(item.get("relationship")) for item in packet.evidence})
+        relationships = sorted(
+            {
+                sanitize_untrusted_text(item.get("relationship"), 80)
+                for item in packet.evidence
+                if item.get("relationship")
+            }
+        )
         evidence_ids = [
-            str(item.get("evidence_id")) for item in packet.evidence if item.get("evidence_id")
+            sanitize_untrusted_text(item.get("evidence_id"), 80)
+            for item in packet.evidence
+            if item.get("evidence_id")
         ]
         confidence = (
             f"{packet.calibrated_confidence:.3f}"

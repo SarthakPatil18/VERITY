@@ -443,10 +443,16 @@ class InvestigationController:
         record = record.model_copy(update={"history": list(history)})
         self._repository.save_verdict(record)
         snapshot = verdict_snapshot(record)
+        evidence_ids = list(record.evidence_ids)
+        evidence = list(record.evidence)
 
         if request.generate_explanation:
             record = self._explain(request, record, prediction, decision.reason)
             record = restore_verdict(record, snapshot)
+            if record.evidence_ids != evidence_ids or record.evidence != evidence:
+                record = record.model_copy(
+                    update={"evidence_ids": evidence_ids, "evidence": evidence}
+                )
 
         ended = utcnow()
         duration_ms = (time.perf_counter() - started) * 1000.0
