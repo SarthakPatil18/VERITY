@@ -9,7 +9,8 @@ import pytest
 
 from app.agents.explanation.generator import ExplanationGenerator
 from app.core.exceptions import ConflictError
-from app.evaluation.cohort import cohort_digest, select_cohort
+from app.evaluation.cohort import cohort_digest, run_fingerprint, select_cohort
+from app.evaluation.export import export_document
 from app.evaluation.metrics import experiment_metrics
 from app.integrations.llm.template import TemplateExplanationProvider
 from app.schemas.experiment import ExperimentCreateRequest
@@ -174,10 +175,62 @@ def test_four_conditions_share_a_cohort_and_a_repeat_does_not_overwrite(settings
         assert "evidence_ids" in case
         assert "decision_reason" in case
         assert "requery_rounds" in case
+        assert isinstance(case["requery_reasons"], list)
+        assert isinstance(case["retrieval_reasons"], list)
+        assert case["retrieval_latency_ms"] >= 0
+        assert (
+            item.config["retrieval"]["temporal_window_seconds"] == settings.temporal_window_seconds
+        )
+        assert item.config["calibration_method"] == "sigmoid"
+        assert item.config["artifact_sha256"]
+        assert item.config["runtime"]["numpy"]
+        for evidence in case["evidence_provenance"]:
+            assert evidence["source_file"]
+            assert "source_row" in evidence
+            assert evidence["relationship"]
+            assert evidence["retrieval_reason"]
+            assert "features" not in evidence
+            assert "source_ip" not in evidence
     assert oracle.metrics["investigation"]["mean_requery_rounds"] == pytest.approx(0.0)
+    assert oracle.metrics["investigation"]["retrieval_latency_ms"] is not None
+    assert "sample_evidence_ids" in baseline.metrics["faithfulness"]
     assert stored.metrics["n_alerts"] == baseline.metrics["n_alerts"]
+    assert stored.config["cohort_sha256"] == baseline.config["cohort_sha256"]
     assert stored.experiment_id != repeated.experiment_id
     assert repeated.metrics["n_cohort"] == baseline.metrics["n_cohort"]
+    assert _verdicts(repeated) == _verdicts(baseline)
+    document = export_document(stored)
+    assert document["format"] == "verity.experiment"
+    assert document["condition"] == "ml_baseline"
+    assert "not a CICIDS2017 result" in document["note"]
+    assert document["config"]["cohort_sha256"] == baseline.config["cohort_sha256"]
+    narrowed = settings.model_copy(update={"temporal_window_seconds": 10})
+    changed = _service(session, narrowed).run(
+        _request("baseline-window", dataset.dataset_id, model.model_id, "ml_baseline")
+    )
+    assert changed.experiment_id != baseline.experiment_id
+    assert changed.config["retrieval"]["temporal_window_seconds"] == 10
+    untouched = service.get(baseline.experiment_id)
+    assert (
+        untouched.config["retrieval"]["temporal_window_seconds"] == settings.temporal_window_seconds
+    )
+    assert untouched.metrics["n_alerts"] == baseline.metrics["n_alerts"]
+
+
+def _verdicts(experiment) -> dict[str, str]:
+    return {
+        case["evidence_id"]: case["verdict"]
+        for case in experiment.metrics["cases"]
+        if case["included"]
+    }
+
+
+def test_fingerprint_changes_when_retrieval_configuration_changes() -> None:
+    shared = {"condition": "ml_baseline", "seed": 7, "cohort_sha256": "abc"}
+    first = run_fingerprint({**shared, "retrieval": {"temporal_window_seconds": 300}})
+    second = run_fingerprint({**shared, "retrieval": {"temporal_window_seconds": 10}})
+    assert first != second
+    assert first == run_fingerprint({**shared, "retrieval": {"temporal_window_seconds": 300}})
 
 
 def _service(session, settings) -> ExperimentService:

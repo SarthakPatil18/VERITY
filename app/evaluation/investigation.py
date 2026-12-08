@@ -20,6 +20,8 @@ def efficiency_report(rows: list[dict]) -> dict:
             "llm_failures": 0,
             "llm_total_tokens": None,
             "llm_cost": None,
+            "mean_retrieval_latency_ms": None,
+            "retrieval_latency_ms": None,
         }
     latency = np.array([float(row["duration_ms"]) for row in rows], dtype=float)
     rounds = np.array([int(row["requery_rounds"]) for row in rows], dtype=float)
@@ -27,6 +29,15 @@ def efficiency_report(rows: list[dict]) -> dict:
     operations = np.array([int(row["retrieval_operations"]) for row in rows], dtype=float)
     failures = np.array([int(row["retrieval_failures"]) for row in rows], dtype=float)
     tokens = [row["llm_tokens"] for row in rows if row.get("llm_tokens") is not None]
+    if any("retrieval_latency_ms" in row for row in rows):
+        retrieval_latency = np.array(
+            [float(row.get("retrieval_latency_ms") or 0.0) for row in rows], dtype=float
+        )
+        mean_retrieval_latency = float(retrieval_latency.mean())
+        total_retrieval_latency = float(retrieval_latency.sum())
+    else:
+        mean_retrieval_latency = None
+        total_retrieval_latency = None
     return {
         "mean_latency_ms": float(latency.mean()),
         "median_latency_ms": float(np.median(latency)),
@@ -42,4 +53,6 @@ def efficiency_report(rows: list[dict]) -> dict:
         "llm_failures": int(sum(1 for row in rows if row.get("explanation_error"))),
         "llm_total_tokens": int(sum(tokens)) if tokens else None,
         "llm_cost": None,
+        "mean_retrieval_latency_ms": mean_retrieval_latency,
+        "retrieval_latency_ms": total_retrieval_latency,
     }

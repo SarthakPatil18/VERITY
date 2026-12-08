@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import logging
+import platform
+import time
 from pathlib import Path
 from uuid import uuid4
 
+import numpy
+import sklearn
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.exceptions import ConflictError, ExperimentError, NotFoundError, VerityError
+from app.core.logging import bind_correlation, log_event
 from app.core.timeutil import utcnow
 from app.evaluation.cohort import cohort_digest, run_fingerprint, select_cohort
 from app.evaluation.faithfulness import evaluate_fidelity
@@ -20,6 +26,8 @@ from app.services.investigation_service import InvestigationService
 from app.services.model_service import ModelService
 from app.storage.repositories import DatasetRepository, ExperimentRepository, GroundTruthRepository
 from app.storage.tables import ExperimentTable
+
+logger = logging.getLogger(__name__)
 
 CONDITION_CLAIM = {
     "ml_baseline": "Classifier label on the alert flow. No retrieval.",
@@ -94,11 +102,34 @@ class ExperimentService:
             "max_requery_rounds": self._settings.max_requery_rounds,
             "llm_provider": self._settings.llm_provider,
             "cohort_sha256": digest,
+            "calibration_method": model_row.calibration_method,
+            "artifact_sha256": model_row.artifact_sha256,
+            "retrieval": {
+                "max_evidence_per_action": self._settings.max_evidence_per_action,
+                "oracle_max_evidence": self._settings.oracle_max_evidence,
+                "temporal_window_seconds": self._settings.temporal_window_seconds,
+            },
+            "runtime": {
+                "python": platform.python_version(),
+                "numpy": numpy.__version__,
+                "scikit_learn": sklearn.__version__,
+            },
         }
         fingerprint = run_fingerprint(fingerprint_parts)
         if not request.allow_repeat:
             existing = self._experiments.find_by_fingerprint(fingerprint)
             if existing is not None:
+                log_event(
+                    logger,
+                    "experiment_execution",
+                    level=logging.WARNING,
+                    category="expected",
+                    outcome="conflict",
+                    dataset_id=dataset.id,
+                    model_id=model_row.id,
+                    condition=request.condition,
+                    existing_experiment_id=existing.id,
+                )
                 raise ConflictError(
                     f"Experiment {existing.id} already stores this configuration. "
                     "It was left unchanged. Set allow_repeat to store a new run beside it."
@@ -162,12 +193,14 @@ class ExperimentService:
             dataset_version=dataset.version,
             model_version=model_row.version,
             seed=request.seed,
+            run_fingerprint=None if request.allow_repeat else fingerprint,
             config_json=config,
             limitations_json=limitations,
             investigation_ids_json=[],
             started_at=utcnow(),
         )
         self._experiments.add(row)
+        started_run = time.perf_counter()
         outcomes: list[dict] = []
         cases: list[dict] = []
         investigation_ids: list[str] = []
@@ -176,13 +209,14 @@ class ExperimentService:
         try:
             for evidence_id in evidence_ids:
                 try:
-                    alert = self._alerts.create_from_dataset(dataset.id, evidence_id)
-                    record = self._investigations.run(
-                        alert_id=alert.alert_id,
-                        model_id=model_row.id,
-                        condition=request.condition,
-                        generate_explanation=request.generate_explanation,
-                    )
+                    with bind_correlation(experiment_id=experiment_id):
+                        alert = self._alerts.create_from_dataset(dataset.id, evidence_id)
+                        record = self._investigations.run(
+                            alert_id=alert.alert_id,
+                            model_id=model_row.id,
+                            condition=request.condition,
+                            generate_explanation=request.generate_explanation,
+                        )
                 except VerityError as exc:
                     failures += 1
                     cases.append(
@@ -226,7 +260,10 @@ class ExperimentService:
                     tokens = (record.explanation.prompt_tokens or 0) + (
                         record.explanation.completion_tokens or 0
                     )
+                provenance = _provenance(record)
+                retrieval_latency_ms = _retrieval_latency_ms(record.history)
                 outcome = {
+                    "evidence_id": evidence_id,
                     "verdict": record.verdict,
                     "predicted_label": record.predicted_label,
                     "truth": truth.label_binary,
@@ -237,6 +274,7 @@ class ExperimentService:
                     "evidence_count": len(record.evidence_ids),
                     "retrieval_operations": record.retrieval_operations,
                     "retrieval_failures": record.retrieval_failures,
+                    "retrieval_latency_ms": retrieval_latency_ms,
                     "llm_provider": record.explanation_provider,
                     "explanation_error": record.explanation_error,
                     "llm_tokens": tokens,
@@ -260,9 +298,12 @@ class ExperimentService:
                         "decision_reason": record.decision_reason,
                         "requery_rounds": record.requery_rounds,
                         "requery_reasons": _requery_reasons(record.history),
+                        "retrieval_reasons": [item["retrieval_reason"] for item in provenance],
                         "evidence_ids": list(record.evidence_ids),
+                        "evidence_provenance": provenance,
                         "retrieval_operations": record.retrieval_operations,
                         "retrieval_failures": record.retrieval_failures,
+                        "retrieval_latency_ms": retrieval_latency_ms,
                         "duration_ms": record.duration_ms,
                         "explanation_provider": record.explanation_provider,
                         "explanation_error": record.explanation_error,
@@ -273,14 +314,28 @@ class ExperimentService:
                 )
         except Exception as exc:
             row.status = "FAILED"
+            row.run_fingerprint = None
             row.error_message = "The experiment stopped on an unexpected error."
             row.investigation_ids_json = investigation_ids
             row.metrics_json = {"cases": cases, "n_excluded": failures}
             row.ended_at = utcnow()
             self._experiments.save(row)
+            _log_experiment(
+                started_run,
+                experiment_id=experiment_id,
+                request=request,
+                dataset_id=dataset.id,
+                model_id=model_row.id,
+                status="FAILED",
+                n_included=len(investigation_ids),
+                n_excluded=failures,
+                n_cohort=len(evidence_ids),
+                exception_type=type(exc).__name__,
+            )
             raise ExperimentError(row.error_message) from exc
         if not outcomes:
             row.status = "FAILED"
+            row.run_fingerprint = None
             row.error_message = (
                 "Every alert in the experiment failed before a verdict was recorded."
             )
@@ -292,6 +347,18 @@ class ExperimentService:
             }
             row.ended_at = utcnow()
             self._experiments.save(row)
+            _log_experiment(
+                started_run,
+                experiment_id=experiment_id,
+                request=request,
+                dataset_id=dataset.id,
+                model_id=model_row.id,
+                status="FAILED",
+                n_included=0,
+                n_excluded=failures,
+                n_cohort=len(evidence_ids),
+                exception_type="ExperimentError",
+            )
             raise ExperimentError(row.error_message)
         if failures:
             limitations.append(f"{failures} alerts failed and were excluded from the metrics.")
@@ -309,6 +376,17 @@ class ExperimentService:
         row.error_message = None
         row.ended_at = utcnow()
         self._experiments.save(row)
+        _log_experiment(
+            started_run,
+            experiment_id=experiment_id,
+            request=request,
+            dataset_id=dataset.id,
+            model_id=model_row.id,
+            status="COMPLETED",
+            n_included=len(investigation_ids),
+            n_excluded=failures,
+            n_cohort=len(evidence_ids),
+        )
         return _to_response(row)
 
     def get(self, experiment_id: str) -> ExperimentResponse:
@@ -326,6 +404,71 @@ class ExperimentService:
         if not rows:
             return None
         return _to_response(rows[0])
+
+
+def _log_experiment(
+    started: float,
+    *,
+    experiment_id: str,
+    request: ExperimentCreateRequest,
+    dataset_id: str,
+    model_id: str,
+    status: str,
+    n_included: int,
+    n_excluded: int,
+    n_cohort: int,
+    exception_type: str | None = None,
+) -> None:
+    failed = status != "COMPLETED"
+    log_event(
+        logger,
+        "experiment_execution",
+        level=logging.ERROR if failed else logging.INFO,
+        category="application_error" if failed else "expected",
+        outcome=status.lower(),
+        experiment_id=experiment_id,
+        dataset_id=dataset_id,
+        model_id=model_id,
+        condition=request.condition,
+        split=request.split,
+        seed=request.seed,
+        n_included=n_included,
+        n_excluded=n_excluded,
+        n_cohort=n_cohort,
+        exception_type=exception_type,
+        duration_ms=(time.perf_counter() - started) * 1000.0,
+    )
+
+
+def _provenance(record) -> list[dict]:
+    """File, row, and relationship for each accepted record.
+
+    Addresses and feature values stay on the investigation row. The case
+    line is the exportable index of where the evidence came from.
+    """
+    rows = []
+    for item in record.evidence:
+        rows.append(
+            {
+                "evidence_id": item.evidence_id,
+                "source_file": item.source_file,
+                "source_row": item.source_row,
+                "relationship": item.relationship,
+                "retrieval_action": item.retrieval_action,
+                "retrieval_round": item.retrieval_round,
+                "retrieval_reason": item.retrieval_reason,
+            }
+        )
+    return rows
+
+
+def _retrieval_latency_ms(history: list) -> float:
+    total = 0.0
+    for event in history:
+        value = event.detail.get("latency_ms")
+        if isinstance(value, int | float):
+            total += float(value)
+    return total
 
 
 def _requery_reasons(history: list) -> list[str]:

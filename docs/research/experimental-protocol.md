@@ -30,17 +30,26 @@ Configuration, on the experiment:
 - experiment seed, split seed, and model seed
 - model id, model version, algorithm, calibration method, artifact hash
 - thresholds, re-query cap, explanation provider, faithfulness sample size, and limit
+- retrieval cap per action, oracle cap, and temporal window
+- Python, NumPy, and scikit-learn versions used for that process
 - the condition claim, including the oracle wording above
 - `run_fingerprint` and the ordered cohort
+
+The fingerprint includes the retrieval caps, the temporal window, the calibration method, the artifact hash, and those runtime versions. Changing one of them stores a new row. It does not modify the earlier row.
 
 Each included case:
 
 - classifier predicted label, raw P(MALICIOUS), calibrated confidence, and calibrated P(MALICIOUS)
-- evidence ids, re-query rounds, and the reason recorded for each re-query
+- evidence ids, and for each accepted record the source file, source row, relationship, action, round, and retrieval reason
+- re-query rounds, and the policy reason recorded for each re-query
 - final verdict and decision reason
-- latency, retrieval operations, retrieval failures, and evidence count
+- investigation latency (`duration_ms`, through explanation) and the sum of per-retrieval `latency_ms`
+- retrieval operations, retrieval failures, and evidence count
 - explanation provider, explanation error, and the perturbation result when fidelity was computed
+- the evidence ids that entered the fidelity sample
 - the ground-truth label, joined after the controller returns
+
+Addresses and feature values stay on the investigation row. The case line does not copy them.
 
 Excluded cases stay in the case list with `included: false` and a reason. They are not in the classification denominator.
 
@@ -65,7 +74,8 @@ Investigation:
 - retrieval operations, per investigation and in total
 - evidence volume and mean evidence count
 - mean re-query rounds
-- mean and median latency
+- mean and median investigation latency
+- mean and total retrieval latency, summed from retrieval events and not from the explanation
 - retrieval failure rate
 
 Explanation, on at most `faithfulness_sample_size` cases:
@@ -73,6 +83,7 @@ Explanation, on at most `faithfulness_sample_size` cases:
 - mean fidelity gap, `FG = CFI - IFI`, from ADR 0005
 - mean influential-feature impact and mean control-feature impact
 - per-case perturbation deltas
+- the evidence ids in that fidelity sample, in cohort order
 - explanation failure count
 
 `llm_cost` is null. Do not fill it in.
@@ -81,7 +92,7 @@ The template provider cites logistic coefficients. A fidelity gap on that explan
 
 ## Repeat runs
 
-The same fingerprint (dataset, model, condition, seeds, split, limit, thresholds, provider, and cohort) is refused while a completed or running row exists. The existing row is not modified. `--allow-repeat` stores a second row beside it. A failed row does not block a retry.
+The same fingerprint is refused while a completed or running row exists. The fingerprint covers the dataset, model, calibration method, artifact hash, condition, seeds, split, limit, thresholds, re-query cap, retrieval caps, temporal window, provider, faithfulness sample size, runtime versions, and cohort. The existing row is not modified. `--allow-repeat` stores a second row beside it. A failed row does not block a retry. A repeat with the same model and template provider can match verdicts and labels. Mean wall-clock latency can differ.
 
 Do not delete an experiment in order to replace its metrics.
 
@@ -113,9 +124,17 @@ python scripts/run_experiments.py \
 
 Validation is for debugging. Say so if it is used. Do not report a training-split experiment as a result.
 
+Export one stored row without changing it. The JSON is that row, including the case log. It is not a new result.
+
+```bash
+python scripts/export_experiment.py --experiment-id <experiment-id> --output experiments/<experiment-id>.json
+```
+
+Omit `--output` to write the same JSON to stdout. Compare conditions only after the exports show the same `cohort_sha256`, dataset version, model version, artifact hash, thresholds, retrieval caps, and temporal window.
+
 ## Interpretation
 
-- Compare conditions only when `cohort_sha256`, dataset version, and model version match.
+- Compare conditions only when `cohort_sha256`, dataset version, model version, artifact hash, thresholds, retrieval caps, and temporal window match.
 - Do not read a change in finalized-set accuracy as a better classifier. The score is the alert flow in every condition.
 - Do not read the oracle as accuracy given the label.
 - Do not fill a missing cell from another condition or from a paper.

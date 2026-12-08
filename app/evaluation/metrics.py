@@ -104,11 +104,17 @@ def _faithfulness(outcomes: list[dict]) -> dict:
         for item in defined
         if item.get("control_feature_impact") is not None
     ]
+    sample_ids = [
+        str(row["evidence_id"])
+        for row in outcomes
+        if isinstance(row.get("fidelity"), dict) and row.get("evidence_id")
+    ]
     return {
         "n": len(defined),
         "n_attempted": len(attempts),
         "n_defined": len(defined),
         "n_undefined": len(attempts) - len(defined),
+        "sample_evidence_ids": sample_ids,
         "mean_fidelity_gap": float(np.mean(gaps)) if gaps else None,
         "mean_influential_feature_impact": float(np.mean(influential)) if influential else None,
         "mean_control_feature_impact": float(np.mean(control)) if control else None,

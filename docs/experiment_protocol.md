@@ -13,4 +13,4 @@ python scripts/run_experiments.py \
   --seed 42
 ```
 
-`oracle_retrieval` is an upper bound on retrieved context, not on accuracy. A repeat with the same fingerprint does not overwrite a stored run.
+`oracle_retrieval` is an upper bound on retrieved context, not on accuracy. A repeat with the same fingerprint does not overwrite a stored run. `python scripts/export_experiment.py --experiment-id <experiment-id>` writes that row as JSON and does not modify it.
