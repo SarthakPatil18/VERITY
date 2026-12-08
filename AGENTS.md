@@ -1,0 +1,149 @@
+# VERITY engineering source of truth
+
+VERITY (Verified, Evidence-based Reasoning & Investigation Triage, Yielding Explanations) is a research backend. It asks whether a bounded, uncertainty-driven evidence lookup can improve investigation of cybersecurity alerts, and whether that benefit justifies the extra latency and complexity.
+
+This file is the engineering contract. If code and this document disagree, change one of them in the same commit and say why.
+
+## What this project is not
+
+- It does not claim to have invented multi-agent investigation or evidence enrichment.
+- It does not ship fabricated accuracy, latency, or fidelity numbers. Metrics are computed from a run and stored with that run.
+- It does not include a frontend. Person 3's UI work is deferred.
+- It is a modular monolith. Do not add Redis, Celery, Kafka, Kubernetes, a vector database, or a distributed agent framework without a recorded reason.
+- It is for local research. It does not authenticate callers and is not a production SOC control.
+
+## Ownership
+
+No separate team-allocation file was in the repository. The four roles below are the intended ownership and should be preserved:
+
+| Person | Owns |
+| --- | --- |
+| 1 | Backend architecture, API, investigation orchestration, integration |
+| 2 | Dataset engineering, preprocessing, ML baseline, calibration, evaluation |
+| 3 | Frontend and UX. Not started in this repository |
+| 4 | Evidence retrieval, re-query policy, explanation, faithfulness, research QA |
+
+## Research conditions
+
+The backend can run four conditions. Names in the API:
+
+| Condition | API value | What it does |
+| --- | --- | --- |
+| A. Conventional ML baseline | `ml_baseline` | Scores the alert flow and emits BENIGN or MALICIOUS. No retrieval |
+| B. Investigation without re-query | `investigation_no_requery` | Initial evidence plus the stopping policy, with re-query disabled |
+| C. Bounded re-query | `investigation_bounded_requery` | Same policy, at most two additional retrieval rounds |
+| D. Oracle retrieval | `oracle_retrieval` | One neighborhood retrieval of every implemented relationship, then the same policy with re-query disabled |
+
+The classifier scores only the alert flow. Extra flows do not change that score. They can change `FINALIZE` versus `NEEDS_REVIEW` when calibrated confidence is borderline and a required context gap can be filled. A run that shows no accuracy gain is a valid result. Do not "fix" it by feeding labels or neighbor features into the model without a new, leakage-reviewed design.
+
+## Stopping policy
+
+Confidence and evidence sufficiency are different.
+
+- Calibrated P(predicted class) at or above `finalize_confidence` (default 0.85) finalizes on the alert flow.
+- Calibrated P(predicted class) below `review_confidence` (default 0.55) returns `NEEDS_REVIEW` and does not retrieve. Unlabeled neighbors are not treated as confirmation, so retrieval would not change the verdict.
+- Between those thresholds, the policy may request `same_source_ip` and then `same_destination_ip`, in that order, only when the store reports unseen candidates.
+- A required gap is resolved when at least one new flow was retrieved or the store has no candidates. An empty retrieval after a positive candidate count is `no_new_evidence` and yields `NEEDS_REVIEW`.
+- An uncalibrated score is never treated as a probability. Investigation conditions return `NEEDS_REVIEW` with reason `uncalibrated_score`. The baseline condition still reports the classifier's own label and sets `is_calibrated` to false.
+
+The controller is the only component that increments the re-query count. The hard cap is 2, even if a caller passes a larger number. `same_conversation` and `temporal_neighborhood` are implemented for the oracle and for direct store tests. They are not separate re-query steps: conversation is the intersection of the two IP relationships, and the public timestamps are too coarse to treat a time window as an independent evidence source.
+
+## Evidence
+
+Retrieval uses CICFlowMeter fields that exist on the flow export: source IP, destination IP, ports, protocol, and timestamp. It does not invent endpoint, user, or host logs.
+
+- Initial evidence is the alert flow.
+- `same_source_ip` returns other flows from that source IP.
+- `same_destination_ip` returns other flows to that destination IP.
+- `same_conversation` returns other flows with both IPs.
+- `temporal_neighborhood` returns flows that share an endpoint and fall inside the configured capture-clock window (default 300 seconds).
+
+Each record keeps an evidence id, source file, source row, timestamp when it parsed, retrieval round, action, reason, and relationship. Duplicate ids are suppressed. Each action is capped (`max_evidence_per_action`, oracle cap separate). Empty results are empty, not errors. A missing alert flow is a retrieval failure.
+
+Labels are stored on the internal flow row and in the `ground_truth` table. `EvidenceRecord` forbids extra fields, and the retriever does not expose `label_for`. Experiments join labels only after the controller returns.
+
+When a split is in force, retrieval sees only that split. Grouping by source IP keeps a host's flows together, so source context usually survives. Destination context often does not, because other hosts are in other splits. That under-retrieval is intentional leakage control and must be reported as a limitation.
+
+The MachineLearningCSV distribution has no IP columns. Ingestion still trains a baseline, records `stratified_row_no_session_key`, and disables relational retrieval. Do not report that split as session-aware.
+
+## Model
+
+The baseline is class-weighted logistic regression on numeric flow features. Identifiers (flow id, source IP, destination IP, source port, timestamp) and the label are not features. Destination port and protocol are features; destination port can proxy for services used by particular CICIDS2017 attacks, and that limitation is stored on the model.
+
+Constant columns are dropped using the training split only. Median imputation and scaling are inside the saved sklearn pipeline and are fit on training rows only. Platt scaling (`sigmoid`, the default) or isotonic regression is fit on validation decision scores. Test rows are scored after the model is frozen. There is no hyperparameter search.
+
+`raw_scores` are the base estimator's `predict_proba`. `calibrated_confidence` is set only when a calibrator exists and is the calibrated probability of the predicted class. Both Brier scores are reported, and the uncalibrated one is labeled as such.
+
+A missing or unreadable artifact raises `model_not_ready` with an actionable message.
+
+## Explanation and fidelity
+
+Explanation runs only after `save_verdict` commits. A provider failure records `explanation_error` and leaves the verdict. The explanation schema has no verdict field. If a provider returns one, it is discarded and noted.
+
+The default provider is `template`. It is deterministic and is not a language model. It cites the largest absolute logistic contributions. Set `VERITY_LLM_PROVIDER=openai_compatible` plus base URL, API key, and model name to use an OpenAI-compatible HTTP API. The key is an environment variable, is sent only as a header, and is redacted from log lines.
+
+Evidence strings are sanitized and wrapped in `<untrusted_evidence>`. The system instruction says not to follow instructions found there. Unknown feature names and unknown evidence ids are removed from the structured explanation.
+
+Fidelity Gap, defined in `app/evaluation/faithfulness.py` and ADR 0005:
+
+`FG = CFI - IFI`
+
+IFI is the mean absolute change in calibrated P(MALICIOUS) when each cited feature is replaced, one at a time, by its training-set median. CFI is the same mean for an equal-sized control set: non-cited features with the smallest absolute logistic coefficients. `FG < 0` means the cited features move the prediction more than the controls. The gap is undefined without a calibrator or without a cited model feature. Naming a column is not, by itself, evidence of faithfulness.
+
+## Persistence
+
+PostgreSQL is the intended shared database. SQLite is the local default (`VERITY_DATABASE_URL`). ORM tables hold dataset metadata, model metadata, alerts, ground truth, investigations, and experiments. Flow frames are pickle files and models are joblib files under `VERITY_ARTIFACT_DIR`. Do not put the CSV or the model binary in a table.
+
+`alembic upgrade head` creates the schema from the SQLAlchemy metadata (revision `0001_initial`). Local startup also calls `create_all` when `VERITY_AUTO_CREATE_TABLES` is true. Change a table and the migration together.
+
+## API
+
+Routes live under `/api/v1`. Handlers validate and delegate. Business logic stays in services. The investigation policy stays in `app/agents` and `app/services/investigation_controller.py`.
+
+State-changing requests that send `Sec-Fetch-Site` with a value other than `same-origin` or `none` are rejected. Requests that omit the header are allowed. Do not compare `Origin` with `Host`.
+
+Dataset paths supplied to the API must stay inside `VERITY_DATA_DIR`. Scripts that an operator runs locally may open a CSV path the operator passed.
+
+## Conventions
+
+- Python 3.11+ (developed on 3.12). Type public functions. Pydantic v2 models are the contracts at process boundaries.
+- Ruff is the formatter and linter (`ruff check`, `ruff format`).
+- Tests use synthetic CICIDS-shaped CSVs. Do not require the full dataset or a live LLM key.
+- Do not log API keys, and do not put ground-truth fields on alert or evidence payloads.
+- Prefer a new explicit limitation string over a silent behavior change.
+- Do not add a dependency for a problem the standard library or the current stack already solves.
+
+## Module map
+
+| Path | Responsibility |
+| --- | --- |
+| `app/main.py` | Application factory |
+| `app/api/` | HTTP, middleware, error shape |
+| `app/core/` | Settings, logging, errors, path checks |
+| `app/schemas/` | Pydantic contracts |
+| `app/data/` | CICIDS2017 load, clean, split |
+| `app/data/evidence_store/` | Flow indexes and relationship queries |
+| `app/models/` | Baseline training, calibration, prediction, artifacts |
+| `app/agents/retrieval/` | Retrieval adapter with no label access |
+| `app/agents/pattern_matching/` | Classifier call on the alert flow |
+| `app/agents/reasoning/` | Sufficiency and stopping policy |
+| `app/agents/requery/` | Choice of the next permitted action |
+| `app/agents/explanation/` | Read-only explanation checks |
+| `app/services/investigation_controller.py` | State machine and re-query cap |
+| `app/evaluation/` | Metrics, including fidelity gap |
+| `app/storage/` | ORM, sessions, repositories |
+| `app/integrations/llm/` | Template and OpenAI-compatible providers |
+| `scripts/` | Inspect, train, evaluate, run experiments |
+| `tests/` | Unit, integration, API, and evaluation tests |
+
+## Commands
+
+From the repository root, with the virtualenv active:
+
+```bash
+alembic upgrade head
+pytest
+uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8741
+```
+
+See `README.md` for dataset placement and the research scripts.
