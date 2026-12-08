@@ -70,13 +70,13 @@ The MachineLearningCSV distribution has no IP columns. Ingestion still trains a 
 
 The baseline is class-weighted logistic regression on numeric flow features. Identifiers (flow id, source IP, destination IP, source port, timestamp) and the label are not features, and training refuses a feature list that contains them. Destination port and protocol are features; destination port can proxy for services used by particular CICIDS2017 attacks, and that limitation is stored on the model.
 
-Feature order is the known CICFlowMeter list, then any other allowed name in the order the caller passed it. Constant columns are dropped using the training split only. Median imputation and scaling are inside the saved sklearn pipeline and are fit on training rows only. The scaler records how many rows it saw, and that count is checked against the training split. Platt scaling (`sigmoid`, the default) or isotonic regression is fit on validation decision scores, with the same seed, and the calibrator records how many validation rows it saw. Test rows are scored after the model is frozen. There is no hyperparameter search. Class imbalance is handled with `class_weight="balanced"`, not by resampling, and the training class counts are stored.
+Feature order is the known CICFlowMeter list, then any other allowed name in the order the caller passed it. Constant columns are dropped using the training split only. Median imputation and scaling are inside the saved sklearn pipeline and are fit on training rows only. The scaler records how many rows it saw, and that count is checked against the training split. Platt scaling (`sigmoid`, the default) or isotonic regression is fit on validation decision scores, with the same seed, and the calibrator records how many validation rows it saw. Isotonic regression is refused below 20 validation rows or 5 rows of each class. That floor is a guard against a step function fit on a handful of rows. It is not a claim that isotonic calibration is better or worse than Platt scaling. Test rows are scored after the model is frozen. There is no hyperparameter search. Class imbalance is handled with `class_weight="balanced"`, not by resampling, and the training class counts are stored.
 
 `raw_scores` are the base estimator's `predict_proba`. `calibrated_confidence` is set only when a calibrator exists and is the calibrated probability of the predicted class. A non-finite alert feature is treated as missing and imputed. An unknown key on the alert is ignored. A missing required feature is an error.
 
 Evaluation reports accuracy, macro precision, macro recall, macro F1, per-class precision, recall, F1, and support, the confusion matrix, the false-positive rate, both Brier scores, reliability bins, and an expected calibration error. Those numbers describe the split that was scored. A synthetic fixture is not a CICIDS2017 result.
 
-A saved model is a joblib file. Loading it checks the schema version, the feature list, the feature order, the calibrator type, and, when the caller has the stored digest, the file hash. A missing, unreadable, or mismatched artifact raises `model_not_ready` with an actionable message.
+A saved model is a joblib file. Loading it checks the schema version, the feature list, the feature order, the calibrator type, that the calibrator is fit, that its method matches the metadata, and, when the caller has the stored digest, the file hash. A missing, unreadable, or mismatched artifact raises `model_not_ready` with an actionable message.
 
 ## Explanation and fidelity
 
@@ -94,9 +94,9 @@ IFI is the mean absolute change in calibrated P(MALICIOUS) when each cited featu
 
 ## Persistence
 
-PostgreSQL is the intended shared database. SQLite is the local default (`VERITY_DATABASE_URL`). ORM tables hold dataset metadata, model metadata, alerts, ground truth, investigations, and experiments. Flow frames are pickle files and models are joblib files under `VERITY_ARTIFACT_DIR`. Do not put the CSV or the model binary in a table.
+PostgreSQL is the intended shared database. SQLite is the local default (`VERITY_DATABASE_URL`). ORM tables hold dataset metadata, model metadata, alerts, ground truth, investigations, and experiments. Flow frames are CSV files with a SHA-256 in `metadata.json`. The loader refuses a pickle frame. Models are joblib files under `VERITY_ARTIFACT_DIR`, checked against the stored digest before load. Joblib still executes a matching file, so the artifact directory is not an upload target. Do not put the CSV or the model binary in a table. Artifact, log, and SQLite files are created owner-only.
 
-`alembic upgrade head` applies revision `0001_initial`, which creates the six tables explicitly. `alembic downgrade base` drops those tables in foreign-key order and leaves unrelated tables alone. Local startup also calls `create_all` when `VERITY_AUTO_CREATE_TABLES` is true. Change a table and add a new revision together. SQLite is tested. PostgreSQL was not available in the environment that wrote `docs/deployment.md`, so that engine remains unverified. Dataset ids are `String(64)` so a configured id fits a length-enforcing database.
+`alembic upgrade head` applies revision `0001_initial`, which creates the six tables explicitly. `alembic downgrade base` drops those tables in foreign-key order and leaves unrelated tables alone. Local startup also calls `create_all` when `VERITY_AUTO_CREATE_TABLES` is true. Change a table and add a new revision together. SQLite remains the default and the database the test suite uses. PostgreSQL 16.16 was later checked for this schema, for constraint and rollback behavior, and for one synthetic ingest, investigation, and experiment. That check is not a production load test, and the Docker image was not built. Dataset ids are `String(64)` so a configured id fits a length-enforcing database.
 
 ## API
 
@@ -149,6 +149,8 @@ uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8741
 bash scripts/ci.sh
 ```
 
-`bash scripts/ci.sh` is the continuous-integration sequence: pytest, Ruff, mypy, a clean-database Alembic upgrade and downgrade, and a startup health check. See `docs/ci.md`. It does not need CICIDS2017 or an API key.
+`bash scripts/ci.sh` is the continuous-integration sequence: a pip install of the `dev` extra, pytest, the API and integration tests, Ruff lint and format, mypy, a clean-database Alembic upgrade and downgrade, and a startup health check. See `docs/ci.md`. It does not need CICIDS2017 or an API key.
+
+Research logs are one JSON line per event, written by this process. They include investigation and experiment ids and durations. They do not include secrets or retrieved flow text. `NEEDS_REVIEW` is an expected outcome, not an application error. See `docs/operations.md`.
 
 See `README.md` for dataset placement and the research scripts.

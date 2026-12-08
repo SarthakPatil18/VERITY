@@ -10,7 +10,7 @@ The explanation object has no verdict field. Extra keys returned by a provider, 
 
 ## Optional HTTP provider
 
-`openai_compatible` needs `VERITY_LLM_BASE_URL`, `VERITY_LLM_API_KEY`, and `VERITY_LLM_MODEL`. A missing or blank key fails before a request. The key is sent as an `Authorization` header. Log lines record the attempt number and, for HTTP failures, the status code. They do not record the key, the request headers, or the response body. `sk-` tokens and `Authorization: Bearer` values are also stripped by the logging filter.
+`openai_compatible` needs `VERITY_LLM_BASE_URL`, `VERITY_LLM_API_KEY`, and `VERITY_LLM_MODEL`. A missing or blank key fails before a request. The key is sent as an `Authorization` header. A retry logs the attempt number and, for HTTP failures, the status code. The investigation then logs one `explanation_failed` or `explanation_generated` line. Those lines do not record the key, the request headers, the response body, or the retrieved flow text. `sk-` tokens and `Authorization: Bearer` values are also stripped by the logging filter.
 
 `VERITY_LLM_TIMEOUT_SECONDS` must be positive. `VERITY_LLM_MAX_RETRIES` is 0, 1, or 2 (default 1), so the provider makes at most three attempts. Timeouts and status 429, 500, 502, 503, and 504 are retried up to that limit. Other HTTP statuses, transport errors, invalid JSON, and a body that is not the explanation object are not retried.
 

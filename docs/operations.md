@@ -10,13 +10,42 @@ Local research setup. This process does not authenticate callers and is not a pr
 - State-changing requests that send `Sec-Fetch-Site` with a value other than `same-origin` or `none` are rejected. Requests that omit the header are allowed. That is safe only because there is no cookie session.
 - CORS is off unless `VERITY_CORS_ORIGINS` is set. Credentials are not allowed.
 - Error bodies use `{"error": {"code", "message"}}`. They do not include a stack trace or a database URL.
-- Logs redact common API-key shapes and passwords in database URLs. Do not point the process at a log collector that stores raw request headers.
-- Model files are joblib and frames are pickle. They are loaded only from the artifact directory. Replacing a file on disk is enough to run code at the next load. Do not accept those files from an untrusted upload.
+- Logs redact common API-key shapes and passwords in database URLs. Research events are one JSON object per line and omit secrets, feature maps, and retrieved flow text. Do not point the process at a log collector that stores raw request headers. See [Logs](#logs).
+- Prepared frames are CSV with a SHA-256 in `metadata.json`. The loader refuses a pickle frame. Model files are joblib. The digest is checked before `joblib.load`. A matching joblib file still executes, so do not accept model files as uploads. Artifact, log, and SQLite files are created owner-only (`0700` directories, `0600` files).
 - Ground-truth labels are not on alert or investigation responses. They are on the experiment case log, joined after the investigation. `GET /api/v1/experiments` omits that log.
 - Retrieved flow text is untrusted data. The explanation prompt puts it inside `<untrusted_evidence>` and does not execute it.
 - The optional HTTP explanation provider sends `VERITY_LLM_API_KEY` as a header. The key is not required for the default template provider.
 
 See [ADR 0006](decisions/0006-local-research-security.md).
+
+## Logs
+
+Logs stay in this process. There is no metrics service, tracing backend, or log shipper. `VERITY_LOG_LEVEL` selects the Python level. Lines go to stderr and to `VERITY_LOG_DIR/verity.log`. Alembic loads its own logging config without disabling loggers this process already created.
+
+A research event is one JSON object in the message. The same event is not written twice. `category` is `expected` when the investigation recorded an outcome it is designed to record, including `NEEDS_REVIEW` and a handled explanation failure. `category` is `application_error` when the process could not finish the operation. Expected outcomes are INFO or WARNING. They are not logged as errors.
+
+| Event | When |
+| --- | --- |
+| `dataset_ingestion` | A dataset is stored, or ingestion is refused |
+| `model_training` | Training finishes or is refused |
+| `model_load` | An artifact is read for use, or the read fails |
+| `prediction` | The classifier scores one alert during an investigation |
+| `evidence_retrieval` | The initial retrieval, and the oracle neighborhood when that condition is selected |
+| `requery` | Each re-query round, including a round that fails |
+| `needs_review` | The stored verdict is `NEEDS_REVIEW` |
+| `verdict_persisted` | The verdict row is committed |
+| `explanation_generated` | An explanation is stored |
+| `explanation_failed` | Explanation failed and the verdict was left as stored |
+| `investigation_completed` | The investigation reached `COMPLETED` |
+| `investigation_interrupted` | Work stopped before that completion |
+| `experiment_execution` | An experiment run finishes, is refused as a duplicate, or stops |
+| `database_error` | The database raises, including a failed health check |
+
+`investigation_id` is present on investigation events. `experiment_id` is also present when the investigation is part of an experiment. `duration_ms` is present on the operations that have a start and an end. Counts are included. Flow text, IP addresses, feature maps, prompts, and artifact paths are not.
+
+The optional language-model client still logs one warning per retry with the attempt number and, for HTTP failures, the status code. That line is the attempt. `explanation_failed` is the outcome. The key and the response body are not on either line.
+
+Evaluation walks every row of a split and does not emit a `prediction` line per row. The investigation log is the prediction record.
 
 ## Environment variables
 
@@ -39,8 +68,9 @@ Every setting uses the prefix `VERITY_`. Copy `.env.example` to `.env`. `.env` i
 | `VERITY_TEMPORAL_WINDOW_SECONDS` | `300` | Capture-clock window |
 | `VERITY_MAX_EVIDENCE_PER_ACTION` | `50` | Cap for one retrieval action |
 | `VERITY_ORACLE_MAX_EVIDENCE` | `200` | Cap for the oracle neighborhood |
-| `VERITY_MAX_DATASET_BYTES` | `2000000000` | Total CSV size |
-| `VERITY_MAX_REQUEST_BYTES` | `2000000` | Declared JSON body size |
+| `VERITY_MAX_DATASET_BYTES` | `2000000000` | Total CSV size. Cannot be set higher. The bytes read are counted, not only `stat` |
+| `VERITY_MAX_DATASET_ROWS` | `5000000` | Data rows plus skipped rows. Cannot be set higher |
+| `VERITY_MAX_REQUEST_BYTES` | `2000000` | JSON body size, including a body with no `Content-Length` |
 | `VERITY_TRAIN_FRACTION` | `0.70` | Train share |
 | `VERITY_VALIDATION_FRACTION` | `0.15` | Validation share. The rest is test |
 | `VERITY_RANDOM_SEED` | `42` | Default seed |
@@ -71,7 +101,7 @@ curl -s http://127.0.0.1:8741/api/v1/health/ready
 bash scripts/ci.sh
 ```
 
-`scripts/ci.sh` uses a temporary SQLite file, the template explanation provider, and the synthetic fixtures. It does not download CICIDS2017 and does not need an API key. See [ci.md](ci.md).
+`scripts/ci.sh` installs the `dev` extra, then uses a temporary SQLite file, the template explanation provider, and the synthetic fixtures. It does not download CICIDS2017 and does not need an API key. `.github/workflows/ci.yml` runs that script. See [ci.md](ci.md).
 
 OpenAPI is at `http://127.0.0.1:8741/docs`. The written contract is [api.md](api.md).
 
@@ -93,7 +123,7 @@ PostgreSQL is not verified here. [deployment.md](deployment.md) describes a Comp
 | HTTP 404 | The dataset, model, alert, investigation, or experiment id is not in this database |
 | HTTP 409 `conflict` | That dataset id is already registered, or an experiment with the same fingerprint is already stored |
 | HTTP 409 `model_not_ready` | The joblib file is missing, unreadable, or its hash does not match |
-| HTTP 413 | `Content-Length` is above `VERITY_MAX_REQUEST_BYTES` |
+| HTTP 413 | The request body, or a declared `Content-Length`, is above `VERITY_MAX_REQUEST_BYTES` |
 | HTTP 422 | The JSON does not match the schema. Ground-truth keys on an alert are rejected here |
 | HTTP 403 | `Sec-Fetch-Site` was present and was not `same-origin` or `none` |
 | HTTP 503 `database_unavailable` | The SQL connection failed. The body does not include the URL |
@@ -115,4 +145,4 @@ PostgreSQL is not verified here. [deployment.md](deployment.md) describes a Comp
 - The default explanation is a template over logistic contributions. A negative fidelity gap on that template checks the implementation. It is not a measured claim that a language-model explanation is faithful.
 - `llm_cost` is null. Token counts are stored only when a provider returns them.
 - LANL is not loaded.
-- Pickle and joblib artifacts execute on load.
+- Model files are joblib. A file whose digest matches the model row still executes on load. Dataset frames are CSV and are not loaded with pickle.

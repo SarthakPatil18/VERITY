@@ -104,7 +104,7 @@ The process binds to localhost and is intended for local research. It does not a
 bash scripts/ci.sh
 ```
 
-That runs pytest, `ruff check`, `ruff format --check`, mypy, an Alembic upgrade and downgrade on a new SQLite file, and a process startup against `/api/v1/health/live`, `/health/ready`, and `/health`. The same steps are in [docs/ci.md](docs/ci.md). They do not download CICIDS2017 and they do not need an API key.
+That installs the `dev` extra with pip, then runs pytest, the API and integration tests, `ruff check`, `ruff format --check`, mypy, an Alembic upgrade and downgrade on a new SQLite file, and a process startup against `/api/v1/health/live`, `/health/ready`, and `/health`. The same steps are in [docs/ci.md](docs/ci.md) and `.github/workflows/ci.yml`. They do not download CICIDS2017 and they do not need an API key. A GitHub-hosted run of that workflow has not been observed from this environment.
 
 The individual commands are:
 
@@ -163,7 +163,13 @@ python scripts/run_experiments.py \
   --split test
 ```
 
-Omit `--condition` to run all four conditions on the same seeded cohort. `--limit` is recorded so a partial run is not quoted as a full-split result. A second run with the same configuration is refused unless `--allow-repeat` is set, and that flag stores a new row instead of changing the first. `GET /api/v1/metrics` returns the metric definitions and the stored numbers. The protocol is in [docs/research/experimental-protocol.md](docs/research/experimental-protocol.md).
+Omit `--condition` to run all four conditions on the same seeded cohort. `--limit` is recorded so a partial run is not quoted as a full-split result. The stored configuration includes the dataset and split, the three seeds, the model version, the calibration method, the artifact hash, and the retrieval caps and temporal window. A second run with that same configuration is refused unless `--allow-repeat` is set, and that flag stores a new row instead of changing the first. Export a row without changing it:
+
+```bash
+python scripts/export_experiment.py --experiment-id <experiment-id>
+```
+
+`GET /api/v1/metrics` returns the metric definitions and the stored numbers. The protocol is in [docs/research/experimental-protocol.md](docs/research/experimental-protocol.md).
 
 ## Scope
 

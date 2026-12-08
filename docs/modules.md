@@ -6,7 +6,7 @@ One process. HTTP handlers validate and delegate. The investigation policy is no
 | --- | --- |
 | `app/main.py` | Application factory, startup, shutdown, CORS when configured |
 | `app/api/` | `/api/v1` routes, error shape, request-size and cross-site checks |
-| `app/core/` | Settings, logging, path checks, error types, shared constants |
+| `app/core/` | Settings, structured logs, path checks, error types, shared constants |
 | `app/schemas/` | Pydantic contracts at the process boundary |
 | `app/data/loaders/` | CICFlowMeter CSV read, including duplicate headers and bad rows |
 | `app/data/preprocessing/` | Cleaning and the train, validation, and test split |

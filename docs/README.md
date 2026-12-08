@@ -22,6 +22,7 @@ These pages describe the backend that is in the repository. They do not report a
 | Experimental protocol | [research/experimental-protocol.md](research/experimental-protocol.md) |
 | Metrics | [research/experimental-protocol.md](research/experimental-protocol.md#metrics) |
 | Security limitations | [operations.md](operations.md#security-limitations) |
+| Logs | [operations.md](operations.md#logs) |
 | Environment variables | [operations.md](operations.md#environment-variables) |
 | Local setup | [operations.md](operations.md#local-setup) |
 | Database setup | [operations.md](operations.md#database-setup) and [deployment.md](deployment.md) |
