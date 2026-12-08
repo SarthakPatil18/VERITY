@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from pathlib import Path
 
 from app.core.constants import FORBIDDEN_FEATURE_KEYS
 from app.core.exceptions import AlertValidationError, DatasetValidationError
+
+# Case and interior whitespace do not let a field close the evidence block.
+_EVIDENCE_DELIMITER = re.compile(r"<\s*/?\s*untrusted_evidence\s*>", re.IGNORECASE)
 
 
 def resolve_under_root(root: Path, relative: str) -> Path:
@@ -56,15 +60,16 @@ def reject_forbidden_feature_keys(features: Mapping[str, object] | None) -> None
 def sanitize_untrusted_text(value: object, limit: int = 300) -> str:
     """Make a dataset string safe to place inside an explanation prompt.
 
-    Retrieved logs are data. Control characters and the closing evidence
-    delimiter are removed so a flow field cannot break out of the data block.
+    Retrieved logs are data. Control characters and evidence-block delimiters
+    are removed so a flow field cannot break out of the data block. The match
+    ignores case and whitespace inside the tag.
     """
     text = "" if value is None else str(value)
     cleaned = []
     for char in text:
         if char in "\n\t" or ord(char) >= 32:
             cleaned.append(char)
-    flattened = "".join(cleaned).replace("</untrusted_evidence>", "[removed]")
+    flattened = _EVIDENCE_DELIMITER.sub("[removed]", "".join(cleaned))
     if len(flattened) > limit:
         return flattened[:limit] + "..."
     return flattened

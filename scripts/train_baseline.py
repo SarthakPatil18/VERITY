@@ -33,6 +33,7 @@ def main() -> int:
         train_fraction=settings.train_fraction,
         validation_fraction=settings.validation_fraction,
         max_bytes=settings.max_dataset_bytes,
+        max_rows=settings.max_dataset_rows,
     )
     with session_scope(settings) as session:
         datasets = DatasetService(session, settings)

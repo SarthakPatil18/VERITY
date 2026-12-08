@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import csv
+import io
 from pathlib import Path
 
 import pandas as pd
 
+from app.core.constants import ABSOLUTE_MAX_DATASET_BYTES, ABSOLUTE_MAX_DATASET_ROWS
 from app.core.exceptions import DatasetValidationError
 from app.core.security import assert_total_size
 from app.data.columns import dedupe_column_names, normalize_column_name
+
+_CHUNK_ROWS = 50_000
 
 
 def discover_csv_files(path: Path) -> list[Path]:
@@ -36,18 +40,35 @@ def _confine_csv(root: Path, item: Path) -> Path:
     return resolved
 
 
-def load_csv_files(paths: list[Path], max_bytes: int) -> tuple[pd.DataFrame, list[str], int]:
+def load_csv_files(
+    paths: list[Path], max_bytes: int, max_rows: int
+) -> tuple[pd.DataFrame, list[str], int]:
     """Return the concatenated frame, dropped duplicate columns, and skipped row count.
 
     A row whose field count does not match the header is skipped and counted.
     It is not repaired. `source_row` is the index among parsed rows.
+
+    The byte cap is applied to the bytes read, not only to `stat`. A file that
+    grows after `stat`, or whose `stat` under-reports the size, is still rejected.
+    Parsing stops once `max_rows` data rows, including skipped rows, are seen.
     """
+    _check_limits(max_bytes, max_rows)
     assert_total_size(paths, max_bytes)
     frames: list[pd.DataFrame] = []
     dropped_columns: list[str] = []
     corrupt_rows = 0
+    remaining_bytes = max_bytes
+    remaining_rows = max_rows
     for path in paths:
-        frame, dropped, skipped = _load_one(path)
+        payload = _read_capped(path, remaining_bytes)
+        remaining_bytes -= len(payload)
+        frame, dropped, skipped = _load_one(path.name, payload, remaining_rows)
+        used = len(frame) + skipped
+        if used > remaining_rows:
+            raise DatasetValidationError(
+                f"{path.name} exceeds the configured row limit of {max_rows}."
+            )
+        remaining_rows -= used
         dropped_columns.extend(dropped)
         corrupt_rows += skipped
         frames.append(frame)
@@ -56,41 +77,67 @@ def load_csv_files(paths: list[Path], max_bytes: int) -> tuple[pd.DataFrame, lis
     return pd.concat(frames, ignore_index=True), sorted(set(dropped_columns)), corrupt_rows
 
 
-def _header_names(path: Path) -> tuple[list[str], list[str]]:
+def _check_limits(max_bytes: int, max_rows: int) -> None:
+    if max_bytes < 1 or max_bytes > ABSOLUTE_MAX_DATASET_BYTES:
+        raise DatasetValidationError(
+            f"Dataset byte limit must be between 1 and {ABSOLUTE_MAX_DATASET_BYTES}."
+        )
+    if max_rows < 1 or max_rows > ABSOLUTE_MAX_DATASET_ROWS:
+        raise DatasetValidationError(
+            f"Dataset row limit must be between 1 and {ABSOLUTE_MAX_DATASET_ROWS}."
+        )
+
+
+def _read_capped(path: Path, max_bytes: int) -> bytes:
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            header = next(csv.reader(handle), None)
-    except UnicodeDecodeError as exc:
-        raise DatasetValidationError(f"{path.name} is not UTF-8.") from exc
+        with path.open("rb") as handle:
+            payload = handle.read(max_bytes + 1)
     except OSError as exc:
         raise DatasetValidationError(f"{path.name} could not be read.") from exc
+    if len(payload) > max_bytes:
+        raise DatasetValidationError(
+            f"Dataset files exceed the configured limit of {max_bytes} bytes."
+        )
+    return payload
+
+
+def _header_names(payload: bytes, name: str) -> tuple[list[str], list[str]]:
+    try:
+        text = payload.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise DatasetValidationError(f"{name} is not UTF-8.") from exc
+    header = next(csv.reader(io.StringIO(text)), None)
     if header is None:
-        raise DatasetValidationError(f"{path.name} is empty.")
+        raise DatasetValidationError(f"{name} is empty.")
     if not any(cell.strip() for cell in header):
-        raise DatasetValidationError(f"{path.name} has no header.")
+        raise DatasetValidationError(f"{name} has no header.")
     normalized = [normalize_column_name(cell) for cell in header]
-    if any(not name for name in normalized):
-        raise DatasetValidationError(f"{path.name} has an empty column name.")
+    if any(not column for column in normalized):
+        raise DatasetValidationError(f"{name} has an empty column name.")
     return dedupe_column_names(normalized)
 
 
-def _load_one(path: Path) -> tuple[pd.DataFrame, list[str], int]:
-    renamed, dropped = _header_names(path)
+def _load_one(name: str, payload: bytes, max_rows: int) -> tuple[pd.DataFrame, list[str], int]:
+    renamed, dropped = _header_names(payload, name)
+    buffer = io.BytesIO(payload)
     try:
-        frame = _read(path, renamed)
+        frame = _read(buffer, renamed, max_rows, name)
         skipped = 0
     except pd.errors.EmptyDataError as exc:
-        raise DatasetValidationError(f"{path.name} is empty.") from exc
+        raise DatasetValidationError(f"{name} is empty.") from exc
     except pd.errors.ParserError:
-        frame, skipped = _read_skipping(path, renamed)
+        buffer.seek(0)
+        frame, skipped = _read_skipping(buffer, renamed, max_rows, name)
     except UnicodeDecodeError as exc:
-        raise DatasetValidationError(f"{path.name} is not UTF-8.") from exc
+        raise DatasetValidationError(f"{name} is not UTF-8.") from exc
+    if len(frame) + skipped > max_rows:
+        raise DatasetValidationError(f"{name} exceeds the configured row limit of {max_rows}.")
     if frame.empty:
         if skipped:
             raise DatasetValidationError(
-                f"{path.name} has no usable data rows. {skipped} rows did not match the header."
+                f"{name} has no usable data rows. {skipped} rows did not match the header."
             )
-        raise DatasetValidationError(f"{path.name} has a header and no data rows.")
+        raise DatasetValidationError(f"{name} has a header and no data rows.")
     drop_these = [
         column
         for column in frame.columns
@@ -98,32 +145,46 @@ def _load_one(path: Path) -> tuple[pd.DataFrame, list[str], int]:
     ]
     if drop_these:
         frame = frame.drop(columns=drop_these)
-    frame["source_file"] = path.name
+    frame["source_file"] = name
     frame["source_row"] = range(len(frame))
     return frame, dropped, skipped
 
 
-def _read(path: Path, names: list[str]) -> pd.DataFrame:
-    return pd.read_csv(
-        path,
+def _read(buffer: io.BytesIO, names: list[str], max_rows: int, name: str) -> pd.DataFrame:
+    chunks: list[pd.DataFrame] = []
+    seen = 0
+    reader = pd.read_csv(
+        buffer,
         encoding="utf-8-sig",
         header=0,
         names=names,
         low_memory=False,
+        chunksize=_CHUNK_ROWS,
     )
+    for chunk in reader:
+        seen += len(chunk)
+        if seen > max_rows:
+            raise DatasetValidationError(f"{name} exceeds the configured row limit of {max_rows}.")
+        chunks.append(chunk)
+    if not chunks:
+        return pd.DataFrame(columns=names)
+    return pd.concat(chunks, ignore_index=True)
 
 
-def _read_skipping(path: Path, names: list[str]) -> tuple[pd.DataFrame, int]:
+def _read_skipping(
+    buffer: io.BytesIO, names: list[str], max_rows: int, name: str
+) -> tuple[pd.DataFrame, int]:
     skipped = 0
 
     def _count(bad_line: list[str]) -> None:
         nonlocal skipped
         skipped += 1
-        return None
+        if skipped > max_rows:
+            raise DatasetValidationError(f"{name} exceeds the configured row limit of {max_rows}.")
 
     try:
         frame = pd.read_csv(
-            path,
+            buffer,
             encoding="utf-8-sig",
             header=0,
             names=names,
@@ -131,9 +192,11 @@ def _read_skipping(path: Path, names: list[str]) -> tuple[pd.DataFrame, int]:
             on_bad_lines=_count,
         )
     except pd.errors.EmptyDataError as exc:
-        raise DatasetValidationError(f"{path.name} is empty.") from exc
+        raise DatasetValidationError(f"{name} is empty.") from exc
     except pd.errors.ParserError as exc:
-        raise DatasetValidationError(f"{path.name} could not be parsed as CSV.") from exc
+        raise DatasetValidationError(f"{name} could not be parsed as CSV.") from exc
     except UnicodeDecodeError as exc:
-        raise DatasetValidationError(f"{path.name} is not UTF-8.") from exc
+        raise DatasetValidationError(f"{name} is not UTF-8.") from exc
+    if len(frame) > max_rows:
+        raise DatasetValidationError(f"{name} exceeds the configured row limit of {max_rows}.")
     return frame, skipped

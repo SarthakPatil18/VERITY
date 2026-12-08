@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from app.core.constants import ABSOLUTE_MAX_DATASET_ROWS
 from app.data.columns import file_sha256
 from app.data.loaders.cicids2017 import discover_csv_files, load_csv_files
 from app.data.preprocessing.clean import clean_frame
@@ -29,9 +30,14 @@ def prepare_cicids2017(
     train_fraction: float,
     validation_fraction: float,
     max_bytes: int,
+    max_rows: int | None = None,
 ) -> PreparedDataset:
     files = discover_csv_files(path)
-    raw, dropped_columns, corrupt_rows = load_csv_files(files, max_bytes)
+    raw, dropped_columns, corrupt_rows = load_csv_files(
+        files,
+        max_bytes,
+        ABSOLUTE_MAX_DATASET_ROWS if max_rows is None else max_rows,
+    )
     schema = validate_columns(raw)
     if schema["unknown_columns"]:
         raw = raw.drop(columns=list(schema["unknown_columns"]))

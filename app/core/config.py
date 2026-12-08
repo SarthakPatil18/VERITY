@@ -8,7 +8,11 @@ from pathlib import Path
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.core.constants import ABSOLUTE_MAX_REQUERY_ROUNDS
+from app.core.constants import (
+    ABSOLUTE_MAX_DATASET_BYTES,
+    ABSOLUTE_MAX_DATASET_ROWS,
+    ABSOLUTE_MAX_REQUERY_ROUNDS,
+)
 
 
 class Settings(BaseSettings):
@@ -34,7 +38,8 @@ class Settings(BaseSettings):
     temporal_window_seconds: int = 300
     max_evidence_per_action: int = 50
     oracle_max_evidence: int = 200
-    max_dataset_bytes: int = 2_000_000_000
+    max_dataset_bytes: int = ABSOLUTE_MAX_DATASET_BYTES
+    max_dataset_rows: int = ABSOLUTE_MAX_DATASET_ROWS
     max_request_bytes: int = 2_000_000
     train_fraction: float = 0.70
     validation_fraction: float = 0.15
@@ -56,6 +61,24 @@ class Settings(BaseSettings):
         if value < 0 or value > ABSOLUTE_MAX_REQUERY_ROUNDS:
             raise ValueError(
                 f"VERITY_MAX_REQUERY_ROUNDS must be between 0 and {ABSOLUTE_MAX_REQUERY_ROUNDS}."
+            )
+        return value
+
+    @field_validator("max_dataset_bytes")
+    @classmethod
+    def cap_dataset_bytes(cls, value: int) -> int:
+        if value < 1 or value > ABSOLUTE_MAX_DATASET_BYTES:
+            raise ValueError(
+                f"VERITY_MAX_DATASET_BYTES must be between 1 and {ABSOLUTE_MAX_DATASET_BYTES}."
+            )
+        return value
+
+    @field_validator("max_dataset_rows")
+    @classmethod
+    def cap_dataset_rows(cls, value: int) -> int:
+        if value < 1 or value > ABSOLUTE_MAX_DATASET_ROWS:
+            raise ValueError(
+                f"VERITY_MAX_DATASET_ROWS must be between 1 and {ABSOLUTE_MAX_DATASET_ROWS}."
             )
         return value
 

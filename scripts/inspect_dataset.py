@@ -27,6 +27,7 @@ def main() -> int:
             train_fraction=settings.train_fraction,
             validation_fraction=settings.validation_fraction,
             max_bytes=settings.max_dataset_bytes,
+            max_rows=settings.max_dataset_rows,
         )
     except DatasetValidationError as exc:
         print(json.dumps({"error": exc.message, "report": exc.report}, indent=2))

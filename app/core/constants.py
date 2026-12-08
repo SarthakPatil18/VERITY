@@ -14,6 +14,13 @@ SPLIT_ALGORITHM_VERSION = 1
 # The controller enforces this cap even if a caller asks for more.
 ABSOLUTE_MAX_REQUERY_ROUNDS = 2
 
+# Ingest ceilings. Settings cannot raise these. The byte cap is also enforced
+# by reading the file, not only by stat. The row cap stops a small CSV of
+# many short rows from expanding into an unbounded frame. Five million rows
+# is above the published CICIDS2017 flow count.
+ABSOLUTE_MAX_DATASET_BYTES = 2_000_000_000
+ABSOLUTE_MAX_DATASET_ROWS = 5_000_000
+
 BENIGN_LABEL = "BENIGN"
 MALICIOUS_LABEL = "MALICIOUS"
 NEEDS_REVIEW_LABEL = "NEEDS_REVIEW"
