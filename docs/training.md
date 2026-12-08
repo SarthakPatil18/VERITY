@@ -42,7 +42,7 @@ The artifact records a schema version, the feature list, the feature order, and 
 
 `raw_scores` are the base estimator's `predict_proba`. They are not treated as calibrated probabilities, including when the base model is already a logistic regression. Class weighting is why a second map is fit.
 
-The default calibrator is Platt scaling: a logistic regression from the validation decision scores to a probability (`sigmoid`). Isotonic regression is available. It is not the default, because a small validation split can overfit a step function.
+The default calibrator is Platt scaling: a logistic regression from the validation decision scores to a probability (`sigmoid`). Isotonic regression is available and is not the default. It is refused unless the validation split has at least 20 rows and at least 5 rows of each class. Below that floor the fit is a step function on too few points, so training raises `calibration_failed` and does not fall back to Platt. A validation split that meets the floor but has fewer than one minority row for every five majority rows still fits. The model limitations record that imbalance. They do not say which method is more accurate.
 
 `calibrated_confidence` is set only when a calibrator exists. It is the calibrated probability of the predicted class. `calibrated_probabilities` holds both classes. The predicted label, when a calibrator exists, is the class with calibrated probability at least 0.5.
 

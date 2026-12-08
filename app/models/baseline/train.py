@@ -26,7 +26,12 @@ from app.core.exceptions import CalibrationError, DatasetValidationError
 from app.data.columns import is_blocked_model_feature
 from app.evaluation.calibration import calibration_report
 from app.evaluation.classification import classification_report
-from app.models.calibration.calibrator import ProbabilityCalibrator
+from app.models.calibration.calibrator import (
+    ISOTONIC_IMBALANCE_RATIO,
+    MIN_ISOTONIC_PER_CLASS,
+    MIN_ISOTONIC_ROWS,
+    ProbabilityCalibrator,
+)
 
 
 @dataclass
@@ -105,6 +110,20 @@ def train_baseline(
     base_predicted = np.where(raw_malicious >= 0.5, MALICIOUS_LABEL, BENIGN_LABEL)
     y_labels = np.where(y_test == 1, MALICIOUS_LABEL, BENIGN_LABEL)
 
+    validation_counts = {
+        BENIGN_LABEL: int((y_validation == 0).sum()),
+        MALICIOUS_LABEL: int((y_validation == 1).sum()),
+    }
+    limitations = list(limitations)
+    if calibration == "isotonic":
+        smaller = min(validation_counts.values())
+        larger = max(validation_counts.values())
+        if larger and smaller / larger < ISOTONIC_IMBALANCE_RATIO:
+            limitations.append(
+                "The validation split has fewer than one minority row for every five "
+                "majority rows. The isotonic map can place a step on those minority rows. "
+                "This note is not a comparison with Platt scaling."
+            )
     medians = {
         name: float(value)
         for name, value in zip(kept, pipeline.named_steps["imputer"].statistics_, strict=True)
@@ -129,6 +148,8 @@ def train_baseline(
         "model_name": model_name,
         "algorithm": "logistic_regression",
         "calibration_method": calibration,
+        "calibration_min_rows": MIN_ISOTONIC_ROWS if calibration == "isotonic" else None,
+        "calibration_min_per_class": MIN_ISOTONIC_PER_CLASS if calibration == "isotonic" else None,
         "dataset_id": dataset_id,
         "dataset_version": dataset_version,
         "feature_names": kept,
@@ -139,6 +160,7 @@ def train_baseline(
         "evaluation_split": "test",
         "preprocessing_rows": int(len(train)),
         "calibration_rows": int(calibrator.n_rows_),
+        "validation_class_counts": validation_counts,
         "train_class_counts": {
             BENIGN_LABEL: int((y_train == 0).sum()),
             MALICIOUS_LABEL: int((y_train == 1).sum()),
