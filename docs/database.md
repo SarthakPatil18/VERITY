@@ -2,7 +2,7 @@
 
 Revision `0001_initial` creates six tables. Flow frames and model binaries are files under `VERITY_ARTIFACT_DIR`, not rows.
 
-SQLite is the database the tests and local setup use. PostgreSQL is the intended shared database and has not been executed in this workspace. The columns use `String`, `JSON`, and `DateTime(timezone=True)`. Dataset ids are `VARCHAR(64)`.
+SQLite is the database the tests and local setup use. PostgreSQL is the intended shared database. On 8 December 2026, 9:19 pm IST, PostgreSQL 16.16 and `psycopg` 3.3.10 ran `0001_initial`, enforced the primary and foreign keys, and stored one synthetic investigation and one experiment through the API. The pytest suite still uses SQLite. The columns use `String`, `JSON`, and `DateTime(timezone=True)`. On PostgreSQL 16 those are `varchar`, `json`, and `timestamp with time zone`. Dataset ids are `varchar(64)`. Model, alert, and investigation ids are `varchar(36)`.
 
 ```mermaid
 erDiagram
@@ -58,9 +58,9 @@ Explanation, written after the verdict: `explanation_json`, `explanation_provide
 
 ## experiments
 
-`id`, `name`, `status`, `condition`, `dataset_id`, `model_id`, `dataset_version`, `model_version`, `seed`, `config_json`, `metrics_json`, `limitations_json`, `investigation_ids_json`, `error_message`, `started_at`, `ended_at`.
+`id`, `name`, `status`, `condition`, `dataset_id`, `model_id`, `dataset_version`, `model_version`, `seed`, `run_fingerprint`, `config_json`, `metrics_json`, `limitations_json`, `investigation_ids_json`, `error_message`, `started_at`, `ended_at`.
 
-`config_json` holds the fingerprint, the cohort ids, the seeds, and the condition claim. `metrics_json` holds the aggregate metrics and the case log. The case log is where `ground_truth_label` appears, with `ground_truth_joined_after_investigation` set. `GET /api/v1/experiments` omits that case log. `GET /api/v1/experiments/{id}` returns it.
+`run_fingerprint` is a unique nullable column. A repeated configuration stores the fingerprint and a second insert is a conflict. `allow_repeat` leaves the column empty. A failed run clears it so another attempt can insert. `config_json` also holds the fingerprint, the cohort ids, the seeds, and the condition claim. `metrics_json` holds the aggregate metrics and the case log. The case log is where `ground_truth_label` appears, with `ground_truth_joined_after_investigation` set. `GET /api/v1/experiments` omits that case log. `GET /api/v1/experiments/{id}` returns it.
 
 A second run with the same fingerprint does not update the row. `allow_repeat` inserts another row.
 

@@ -32,15 +32,15 @@ Python 3.12.3. No application code was changed for this review. There is no fron
 | Logging | PASS |
 | Configuration | PASS |
 | CI workflow | PASS |
-| Documentation consistency | FAIL |
-| PostgreSQL | BLOCKED |
+| Documentation consistency | FAIL in this review. Corrected afterward. See Documentation correction. |
+| PostgreSQL | BLOCKED in this review. PostgreSQL 16.16 was checked afterward. The pytest suite still uses SQLite. See PostgreSQL check. |
 | GitHub-hosted Actions | NOT TESTED |
 | Real CICIDS2017 files | NOT TESTED |
-| Isotonic calibration fit | NOT TESTED |
+| Isotonic calibration fit | NOT TESTED in this review. Synthetic checks were added afterward. See Isotonic calibration. A comparison on real CICIDS2017 remains NOT TESTED |
 | Docker image build | NOT TESTED |
 | Frontend | Out of scope |
 
-`scripts/ci.sh` exited 0. The documentation failure is a status-code contradiction, recorded below. It did not fail the test suite.
+`scripts/ci.sh` exited 0. The documentation failure is a status-code contradiction, recorded below. It did not fail the test suite. A later edit corrected that contradiction. See Documentation correction.
 
 ## Commands and output
 
@@ -156,7 +156,7 @@ Every path in the OpenAPI document was called, either by `tests/api/test_api.py`
 
 ### Database migrations — PASS
 
-`scripts/ci.sh` and `tests/integration/test_migrations.py` upgrade and downgrade revision `0001_initial` (`alembic/versions/0001_initial.py`) on SQLite. Downgrade drops `experiments`, `investigations`, `ground_truth`, `alerts`, `models`, and `datasets`. PostgreSQL was not migrated. See BLOCKED.
+`scripts/ci.sh` and `tests/integration/test_migrations.py` upgrade and downgrade revision `0001_initial` (`alembic/versions/0001_initial.py`) on SQLite. Downgrade drops `experiments`, `investigations`, `ground_truth`, `alerts`, `models`, and `datasets`. PostgreSQL was not migrated in this review. See BLOCKED. A later check did migrate PostgreSQL 16. See PostgreSQL check.
 
 ### Database persistence — PASS
 
@@ -180,7 +180,7 @@ Covered by `tests/unit/test_pipeline_edges.py` (empty file, header only, non-num
 
 ### Calibration — PASS
 
-The executed method is Platt scaling (`sigmoid`). Tests separate `raw_scores` from `calibrated_confidence`, reject non-finite scores, require two classes, and store both Brier scores. The investigation policy reads calibrated confidence. Isotonic regression is accepted by `ProbabilityCalibrator` and by `ModelTrainRequest`, and no test fits it. That path is NOT TESTED.
+The executed method in this review is Platt scaling (`sigmoid`). Tests separate `raw_scores` from `calibrated_confidence`, reject non-finite scores, require two classes, and store both Brier scores. The investigation policy reads calibrated confidence. Isotonic regression is accepted by `ProbabilityCalibrator` and by `ModelTrainRequest`, and no test in this review fits it. That path was NOT TESTED here. A later synthetic check is recorded under Isotonic calibration. It does not use CICIDS2017.
 
 ### Model loading — PASS
 
@@ -220,7 +220,7 @@ The same test expects `ConflictError` with “left unchanged” on a second iden
 
 ### Error handling — PASS
 
-Observed codes in this review: 200, 201, 400, 403, 404, 405, 413, 422, 500 path via the unhandled-error middleware test, and 503 for a failed health query. `tests/api/test_security.py` checks the error shape, secret-free database failures, oversize bodies, and malformed JSON. `RetrievalFailed` and `ExplanationError` are caught inside `InvestigationController` and stored on the investigation (`retrieval_failure`, `explanation_error`) instead of being returned as HTTP 502. No test in this run observed an HTTP 502 response. `model_not_ready` is raised by the loader and mapped to HTTP 409 by `VerityError`, and the HTTP mapping itself was not called in this review.
+Observed codes in this review: 200, 201, 400, 403, 404, 405, 413, 422, 500 path via the unhandled-error middleware test, and 503 for a failed health query. `tests/api/test_security.py` checks the error shape, secret-free database failures, oversize bodies, and malformed JSON. `RetrievalFailed` and `ExplanationError` are caught inside `InvestigationController` and stored on the investigation (`retrieval_failure`, `explanation_error`) instead of being returned as HTTP 502. No test in this run observed an HTTP 502 response. `model_not_ready` is raised by the loader and mapped to HTTP 409 by `VerityError`, and the HTTP mapping itself was not called in this review. A later test did call it. See Model artifact HTTP check.
 
 ### Security controls — PASS
 
@@ -242,20 +242,100 @@ The GitHub-hosted runner was NOT TESTED. This review did not dispatch the workfl
 
 ### Documentation consistency — FAIL
 
-The pages under `docs/` match the code on the points this review compared: four conditions, the fidelity-gap formula, SQLite as the tested database, no authentication, no frontend, synthetic fixtures are not CICIDS2017 results, explanations run after the verdict, and the re-query cap of 2. `docs/project_context.md` is marked as the original brief. `AGENTS.md` does not assign work to numbered people.
+This subsection is the finding at review time. The current wording is in Documentation correction.
 
-Two statements disagree:
+The pages under `docs/` matched the code on the points this review compared: four conditions, the fidelity-gap formula, SQLite as the tested database, no authentication, no frontend, synthetic fixtures are not CICIDS2017 results, explanations run after the verdict, and the re-query cap of 2. `docs/project_context.md` is marked as the original brief. `AGENTS.md` does not assign work to numbered people.
 
-- `docs/api.md` lists HTTP 502 as “Retrieval failed”. The OpenAPI map in `app/api/v1/router.py` also documents 502.
+Two statements disagreed:
+
+- `docs/api.md` listed HTTP 502 as “Retrieval failed”. The OpenAPI map in `app/api/v1/router.py` used the same sentence.
 - `InvestigationController` catches `RetrievalFailed` and `ExplanationError` and still returns the investigation. `docs/architecture.md` describes that stored `NEEDS_REVIEW` outcome. This review did not see an HTTP 502 from an investigation call.
 
-`docs/api.md` also omits HTTP 405, which the sweep received as `method_not_allowed`. `docs/explanation.md` uses 502 for the upstream language-model status that is retried. That sentence matches `app/integrations/llm/openai_compatible.py` and is not the contradiction.
+`docs/api.md` also omitted HTTP 405, which the sweep received as `method_not_allowed`. `docs/explanation.md` uses 502 for the upstream language-model status that is retried. That sentence matches `app/integrations/llm/openai_compatible.py` and is not the contradiction.
+
+## Documentation correction
+
+The two contradictions above were corrected after this review, without changing investigation behavior.
+
+A probe against a temporary SQLite file and the synthetic CSV observed:
+
+- `DELETE /api/v1/health` and `PUT /api/v1/health` return HTTP 405 and `method_not_allowed`.
+- When `DatasetEvidenceRetriever.initial` raises `RetrievalFailed`, `POST /api/v1/investigations` returns HTTP 201, `verdict` `NEEDS_REVIEW`, `decision_reason` `retrieval_failure`, and `error_code` `retrieval_failure`.
+- When `ExplanationGenerator.generate` raises `ExplanationError`, the same route returns HTTP 201, keeps the classifier verdict, and sets `explanation_error`.
+- If `InvestigationService.run` itself raises `RetrievalFailed`, the `VerityError` handler returns HTTP 502 and `retrieval_failed`. Current investigation and experiment code catch that exception before the handler.
+
+`docs/api.md` now says that. The OpenAPI text in `app/api/v1/router.py` says the same for 502, and it documents 405. The 400, 409, and 500 descriptions were narrowed to the codes those handlers actually emit. HTTP 502 stays in the map because the exception classes and the handler still use it when the exception is not caught.
+
+`tests/api/test_security.py::test_documented_status_codes_match_the_handlers` locks the OpenAPI text and the three HTTP outcomes. After that test was added, `pytest` collected 97 tests and exited 0. `ruff check`, `ruff format --check`, and `mypy app` were clean.
+
+## Isotonic calibration
+
+The 7:24 pm IST review listed isotonic calibration as NOT TESTED. That finding stays in the results table and under Calibration. The checks below were added afterward. They use synthetic frames in `tests/unit/test_isotonic_calibration.py`. They are not a CICIDS2017 result, and they do not rank isotonic regression against Platt scaling. The training default in `ModelTrainRequest` and `train_baseline` remains `sigmoid`.
+
+On 8 December 2026, 9:13 pm IST, `pytest tests/unit/test_isotonic_calibration.py tests/api/test_model_not_ready.py` reported 9 passed. Eight of those are the isotonic tests. `pytest --collect-only` counted 106. The full suite then exited 0. `docs/training.md` states the same 20-row and 5-per-class floor, no fallback to Platt, and that the imbalance note is not a comparison. That page agrees with `app/models/calibration/calibrator.py` and `app/models/baseline/train.py` on those points.
+
+| Later check | Status | What was observed |
+| --- | --- | --- |
+| Implementation | PASS | `ProbabilityCalibrator` fits isotonic regression on validation decision scores. Below the floor it raises `CalibrationError` and does not fall back to Platt |
+| Eight synthetic tests | PASS | The file above. All eight passed in the 9:13 pm IST run |
+| Validation-only fit | PASS | `test_isotonic_fit_uses_validation_rows_and_records_the_method` records `calibration_fit_split` `validation` and `calibration_rows` equal to the validation length. `test_repeated_isotonic_training_matches_and_ignores_the_test_split` changes the test split and the calibrator predictions stay the same. `n_rows_` stays the validation count |
+| Minimum of 20 validation rows | PASS | `test_isotonic_refuses_too_few_validation_rows_and_platt_still_fits` uses 12 validation rows, 6 of each class. Isotonic raises `CalibrationError` matching `at least 20 validation rows`. The same frame still fits with `sigmoid` |
+| Five rows of each class | PASS for the recorded floor and an exact-5 fit | `MIN_ISOTONIC_PER_CLASS` is 5. The successful fit stores `calibration_min_per_class` 5. `test_imbalanced_validation_stays_inside_probability_bounds` fits 5 malicious and 35 benign validation rows. `test_isotonic_refuses_a_single_validation_class` refuses a split with zero rows of one class |
+| Probability bounds | PASS for the fitted outputs that were scored | Validation probabilities and a score grid from -8 to 8 stay in `[0, 1]`. Class probabilities on the validation rows sum to 1. The positive class on that grid is non-decreasing. Non-finite scores and labels are refused |
+| Artifact save and load | PASS | `test_saved_isotonic_artifact_reloads_the_same_probabilities` writes a joblib file and loads the same probabilities |
+| Calibration metadata | PASS | The saved metadata records the method, the validation split, the row count, the floors, and the validation class counts. Loading an artifact whose method disagrees with the metadata, or whose calibrator is not fit, raises `ModelNotReadyError` |
+
+`test_isotonic_and_platt_keep_raw_scores_separate_on_the_same_split` trains both methods on one synthetic frame and one seed. The logistic coefficients match. `raw_scores` match `pipeline.predict_proba`. `calibrated_probabilities` match `calibrator.predict_proba` on the decision score. Both Brier scores lie in `[0, 1]`. The calibration note says the uncalibrated score is not a calibrated probability. The test does not assert which Brier score is smaller.
+
+| Not checked | Status |
+| --- | --- |
+| Whether isotonic regression outperforms Platt scaling on real CICIDS2017 | NOT TESTED |
+| Calibration quality on a real CICIDS2017 export | NOT TESTED |
+| A calibration comparison on a real dataset | NOT TESTED |
+| A validation split with both classes, at least 20 rows, and fewer than 5 rows of one class | NOT TESTED. `ProbabilityCalibrator.fit` refuses that input. No test in this file builds it |
+| A fitted isotonic model that returns a probability outside `[0, 1]` | NOT TESTED. The scored outputs were inside the interval. The rejection branch in `predict_proba` was not executed |
+
+## Model artifact HTTP check
+
+Status of this later check: PASS for the HTTP cases in `tests/api/test_model_not_ready.py`. The same 9:13 pm IST run included that test, and it passed. The cases use the synthetic CSV. They do not use a CICIDS2017 model file. The injected `model_failure` path described at the end of this section remains NOT TESTED over HTTP.
+
+A later pass called the FastAPI test client. There is no separate prediction route. With no model row, `GET /api/v1/models` returns `total: 0`. `POST /api/v1/models/evaluate`, `POST /api/v1/investigations`, and `POST /api/v1/experiments` with an unknown model id return HTTP 404 `not_found`. An empty evaluate id is also HTTP 404, because that request has no length limit. An empty investigation id and a 65-character experiment id are HTTP 422 `invalid_request`. No investigation row and no experiment row are inserted.
+
+After a model is trained, deleting the joblib file, changing bytes without updating the stored digest, writing bytes that are not a joblib file while updating the digest, listing `source_ip` as a feature, reversing the feature order, setting schema version 99, saving an unfitted calibrator, and saving a calibrator method that disagrees with the metadata all return HTTP 409 `model_not_ready`. The body is `{"error": {"code", "message"}}`. The message does not include the artifact path or a traceback. The model row remains. Investigation and experiment counts stay at zero.
+
+Restoring the original file and digest makes `POST /api/v1/models/evaluate` return HTTP 200 with a classification report, and `POST /api/v1/investigations` return HTTP 201 with a completed verdict. That creates one investigation row.
+
+`tests/api/test_model_not_ready.py` covers those calls. After it was added, `pytest` collected 106 tests and exited 0. `ruff check`, `ruff format --check`, and `mypy app` were clean. Starlette still warns that `httpx` is deprecated.
+
+The controller can still store `NEEDS_REVIEW` with `error_code` `model_failure` if prediction raises `ModelNotReadyError` after the investigation row exists. The current predictor does not raise that exception. The HTTP cases above fail while loading the artifact, before the row is inserted. A unit test injects a predictor that raises it. This pass did not add an HTTP case for that injected path.
+
+## PostgreSQL check
+
+The 7:24 pm IST review did not have `psql`, `pg_isready`, Docker, or the `psycopg` module. That BLOCKED finding stays above. SQLite remains the default in `Settings` and the database used by `tests/`.
+
+On 8 December 2026, 9:19 pm IST, this machine installed PostgreSQL 16.16 (`postgresql-16` 16.16-0ubuntu0.24.04.1) and `psycopg` 3.3.10 into the existing virtual environment. `policy-rc.d` refused the package service start. `pg_ctlcluster 16 main start` started the server. `pg_isready -h 127.0.0.1 -p 5432` reported that it was accepting connections. Docker is still absent, so `docker compose` was not run. The optional `postgres` extra was not added to the default install.
+
+A clean database `verity_pgcheck` was created and `alembic upgrade head` applied `0001_initial` with `PostgresqlImpl`. The six application tables and `alembic_version` were present. `create_all` on a second empty database produced the same column names. Observed PostgreSQL types include `varchar(64)` for dataset ids, `varchar(36)` for model, alert, and investigation ids, `json` for the JSON columns, `timestamp with time zone` for the timestamp columns, `boolean` for `is_calibrated`, and `double precision` for the float columns. Indexes were the primary-key indexes only. Constraints were those primary keys and the foreign keys in `0001_initial`. There is no extra unique constraint. Experiment fingerprint uniqueness stays in application code on both engines.
+
+The same process then observed:
+
+- A model row whose dataset id does not exist raises `IntegrityError`. After rollback the row is absent.
+- `session_scope` discards a dataset insert when the block raises before commit.
+- `InvestigationRepository.start` commits a `CREATED` investigation. A completed investigation row and an experiment row are visible from a new session. The timestamp read back is timezone-aware and matches the UTC instant that was written. `is_calibrated` comes back as `True`. JSON objects and lists round-trip. `calibrated_confidence` `0.91` round-trips. `InvestigationRepository.get` returns the verdict. `ExperimentRepository.find_by_fingerprint` returns the experiment.
+- Four sessions insert four dataset rows.
+- `GET /api/v1/health/ready` returns HTTP 200 and `database: ok`.
+- Downgrade to base drops the six application tables, leaves `alembic_version`, and leaves a separately created `unrelated_keep` table. Upgrade to head recreates the six tables.
+
+A second clean database, `verity_pgapi`, was migrated the same way. The FastAPI test client, with `auto_create_tables` false, ingested the synthetic CSV, trained the baseline, created an alert, and received HTTP 201 for `POST /api/v1/investigations` (`COMPLETED`, verdict `BENIGN`) and HTTP 201 for `POST /api/v1/experiments` (`COMPLETED`). A later read of each id returned the same stored record. The database then held 2 investigation rows and 1 experiment row. The extra investigation is the one the experiment created.
+
+`pytest tests/integration` then exited 0. Those tests still open SQLite files. The full suite was not pointed at PostgreSQL.
+
+SQLite-only connection behavior stays behind `url.startswith("sqlite")`: `PRAGMA foreign_keys`, `PRAGMA journal_mode=WAL`, `check_same_thread`, and `StaticPool` for an in-memory database. The PostgreSQL URL uses `pool_pre_ping` and did not require those statements.
 
 ## Remaining known issues
 
-- The HTTP 502 row in `docs/api.md` does not describe the investigation path that is implemented.
-- Isotonic calibration is implemented and untested.
-- The loader’s `model_not_ready` error was not driven through an HTTP request in this review.
+- The original review listed isotonic calibration as NOT TESTED. Synthetic checks were added later and are PASS. See Isotonic calibration. Whether isotonic regression outperforms Platt scaling on real CICIDS2017, and any real-dataset calibration comparison, remain NOT TESTED. The default remains Platt scaling.
+- The original review did not call `model_not_ready` over HTTP. A later test did. See Model artifact HTTP check. An HTTP case for a predictor that raises `ModelNotReadyError` after the investigation row exists is still NOT TESTED.
 - Starlette emits a deprecation warning for `httpx`. The tests pass.
 - `docs/reports/backend-audit.md` is an older review. Its “41 passed” line is not the current count.
 - Model files are joblib and frames are pickle. They execute on load. The loader refuses paths outside the artifact directory. That does not make the format safe for an untrusted upload.

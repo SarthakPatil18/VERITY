@@ -10,7 +10,7 @@ Errors use one shape:
 
 Validation errors add `details` and omit the raw request body. Dataset failures can add `report`. Unknown routes use the same shape. An unexpected failure returns `internal_error` and does not include a traceback. A database failure on a route other than health returns HTTP 503 and `database_unavailable`. The response never includes a connection string.
 
-There is no authentication. Bind the process to localhost. There is no multipart upload. A state-changing request with `Content-Length` above `VERITY_MAX_REQUEST_BYTES` (default 2 MB) returns HTTP 413. List endpoints take `limit` from 1 to 100 and `offset` from 0 to 100000.
+There is no authentication. Bind the process to localhost. There is no multipart upload. A state-changing request whose body exceeds `VERITY_MAX_REQUEST_BYTES` (default 2 MB) returns HTTP 413. That includes a declared `Content-Length` and a chunked body that omits the header. List endpoints take `limit` from 1 to 100 and `offset` from 0 to 100000.
 
 ## Health
 
@@ -52,6 +52,8 @@ There is no authentication. Bind the process to localhost. There is no multipart
 
 `split` may be `train`, `validation`, or `test`. A train evaluation includes a warning. This call rescores the stored frame; it does not return a hardcoded report.
 
+There is no separate prediction route. Evaluation, investigation, and experiment creation are the calls that load a model. An unknown `model_id` is HTTP 404 `not_found`. Evaluate accepts any string, so an empty id is also HTTP 404. An investigation or experiment `model_id` that is empty or longer than 64 characters is HTTP 422 `invalid_request`. A model row whose file is missing, unreadable, hashed differently from the stored digest, built for an unsupported schema, lists an identifier or label as a feature, disagrees with the saved feature order, or whose calibrator is missing, unfitted, or a different method from the metadata is HTTP 409 `model_not_ready`. The message does not include a filesystem path or a traceback. The model row stays in the registry. No investigation row and no experiment row are inserted.
+
 ## Alerts
 
 `POST /api/v1/alerts`
@@ -87,6 +89,8 @@ Sending both, or sending a ground-truth key such as `label`, is HTTP 422. A feat
 
 `GET /api/v1/investigations/{investigation_id}` returns the stored record: verdict, predicted label, raw scores, calibrated confidence, evidence, retrieval actions, history, timings, model and dataset versions, and explanation or `explanation_error`. Evidence text is data. It is not executed. The record does not include a ground-truth label. The explanation cannot replace the verdict.
 
+`InvestigationController` catches `RetrievalFailed` and `ExplanationError`. Neither becomes HTTP 502 on this route. A retrieval failure is HTTP 201. `verdict` is `NEEDS_REVIEW`, `decision_reason` is `retrieval_failure`, and `error_code` is `retrieval_failure`. An explanation failure is also HTTP 201. The verdict is unchanged and `explanation_error` is set. The model artifact is loaded before that controller runs. A failure at load time is the HTTP 409 described under Models, and it does not create an investigation.
+
 ## Experiments
 
 `POST /api/v1/experiments`
@@ -121,15 +125,16 @@ Sending both, or sending a ground-truth key such as `label`, is HTTP 422. A feat
 | --- | --- |
 | 201 | Dataset, model, alert, investigation, or experiment created |
 | 200 | Read or evaluate |
-| 400 | Dataset content or path rejected |
-| 403 | Cross-site state-changing request |
-| 404 | Unknown id |
-| 409 | Dataset id already used, or model artifact missing |
-| 413 | Request body larger than `VERITY_MAX_REQUEST_BYTES` |
-| 422 | Request body failed validation |
-| 500 | Unexpected error, message sanitized |
-| 502 | Retrieval failed |
-| 503 | Health check or another route cannot use the database |
+| 400 | Dataset content or path rejected (`dataset_invalid`), calibration rejected (`calibration_failed`), or the model and dataset do not match (`error`) |
+| 403 | Cross-site state-changing request. The body code is `cross_site_rejected` |
+| 404 | Unknown id or unknown route (`not_found`) |
+| 405 | The method is not implemented for that path. `DELETE /api/v1/health` returns `method_not_allowed` |
+| 409 | Dataset id already used (`conflict`), or evaluate, investigation, or experiment cannot load the artifact (`model_not_ready`) |
+| 413 | Request body larger than `VERITY_MAX_REQUEST_BYTES` (`request_too_large`) |
+| 422 | Request body failed validation (`invalid_request`, `invalid_alert`, or `prediction_input`) |
+| 500 | Unexpected failure (`internal_error`, message generic), an illegal investigation transition (`invalid_investigation_state`), or an experiment that stops (`experiment_failed`) |
+| 502 | `retrieval_failed` or `explanation_failed` only if that exception reaches the error handler. Investigation and experiment execution catch both. A retrieval failure is HTTP 201 with `NEEDS_REVIEW`. An explanation failure is HTTP 201 with `explanation_error` |
+| 503 | A route other than health cannot use the database (`database_unavailable`). Health returns this status with `status` `degraded` and `database` `unavailable` |
 
 ## Example requests
 
