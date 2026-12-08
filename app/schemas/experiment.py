@@ -25,6 +25,7 @@ class ExperimentCreateRequest(BaseModel):
     limit: int | None = Field(default=None, ge=1, le=100_000)
     generate_explanation: bool = True
     faithfulness_sample_size: int = Field(default=20, ge=0, le=200)
+    allow_repeat: bool = False
 
 
 class ExperimentResponse(BaseModel):

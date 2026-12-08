@@ -5,12 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
-import numpy as np
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.exceptions import ExperimentError, NotFoundError, VerityError
+from app.core.exceptions import ConflictError, ExperimentError, NotFoundError, VerityError
 from app.core.timeutil import utcnow
+from app.evaluation.cohort import cohort_digest, run_fingerprint, select_cohort
 from app.evaluation.faithfulness import evaluate_fidelity
 from app.evaluation.metrics import experiment_metrics
 from app.schemas.experiment import ExperimentCreateRequest, ExperimentResponse
@@ -20,6 +20,17 @@ from app.services.investigation_service import InvestigationService
 from app.services.model_service import ModelService
 from app.storage.repositories import DatasetRepository, ExperimentRepository, GroundTruthRepository
 from app.storage.tables import ExperimentTable
+
+CONDITION_CLAIM = {
+    "ml_baseline": "Classifier label on the alert flow. No retrieval.",
+    "investigation_no_requery": "Stopping policy with re-query disabled. The score is unchanged.",
+    "investigation_bounded_requery": (
+        "At most two re-query rounds. Retrieved flows do not change the score."
+    ),
+    "oracle_retrieval": (
+        "Upper bound on retrieved flow context. Not an accuracy upper bound. Labels are not read."
+    ),
+}
 
 
 class ExperimentService:
@@ -56,15 +67,48 @@ class ExperimentService:
             self._settings.artifact_dir,
         )
         subset = frame.loc[frame["split"] == request.split]
-        evidence_ids = [str(value) for value in subset["evidence_id"].tolist()]
-        rng = np.random.default_rng(request.seed)
-        rng.shuffle(evidence_ids)
-        if request.limit is not None:
-            evidence_ids = evidence_ids[: request.limit]
+        evidence_ids = select_cohort(
+            [str(value) for value in subset["evidence_id"].tolist()],
+            seed=request.seed,
+            limit=request.limit,
+        )
+        if not evidence_ids:
+            raise ExperimentError(f"Split '{request.split}' has no evidence ids.")
+        split_info = dict(metadata.get("split") or {})
+        model_metadata = dict(model_row.metadata_json or {})
+        digest = cohort_digest(evidence_ids)
+        fingerprint_parts = {
+            "dataset_id": dataset.id,
+            "dataset_version": dataset.version,
+            "content_hash": dataset.content_hash,
+            "model_id": model_row.id,
+            "model_version": model_row.version,
+            "condition": request.condition,
+            "seed": request.seed,
+            "split": request.split,
+            "limit": request.limit,
+            "faithfulness_sample_size": request.faithfulness_sample_size,
+            "generate_explanation": request.generate_explanation,
+            "finalize_confidence": self._settings.finalize_confidence,
+            "review_confidence": self._settings.review_confidence,
+            "max_requery_rounds": self._settings.max_requery_rounds,
+            "llm_provider": self._settings.llm_provider,
+            "cohort_sha256": digest,
+        }
+        fingerprint = run_fingerprint(fingerprint_parts)
+        if not request.allow_repeat:
+            existing = self._experiments.find_by_fingerprint(fingerprint)
+            if existing is not None:
+                raise ConflictError(
+                    f"Experiment {existing.id} already stores this configuration. "
+                    "It was left unchanged. Set allow_repeat to store a new run beside it."
+                )
         limitations = [
             "The classifier scores the alert flow only. Retrieved flows do not change that score.",
             "Re-query can change FINALIZE versus NEEDS_REVIEW for borderline confidence. It is not treated as proof that neighbors confirm the label.",
-            "The oracle condition retrieves the available flow neighborhood without reading labels. It is an evidence-completeness bound, not an accuracy oracle.",
+            "The oracle condition retrieves the available flow neighborhood without reading labels. It is an upper bound on context, not an accuracy upper bound.",
+            "Ground truth is joined after the controller returns and is not a model, retrieval, or oracle input.",
+            "The four conditions share a cohort built from sorted evidence ids, the experiment seed, and the limit.",
             *list(metadata.get("limitations", [])),
         ]
         if request.limit is not None:
@@ -73,8 +117,40 @@ class ExperimentService:
             )
         if self._settings.llm_provider == "template":
             limitations.append(
-                "Explanations were produced by the deterministic template provider, not a language model."
+                "Explanations were produced by the deterministic template provider, not a language model. "
+                "A fidelity gap on that explanation checks the perturbation code."
             )
+        config = {
+            **fingerprint_parts,
+            "run_fingerprint": fingerprint,
+            "condition_claim": CONDITION_CLAIM[request.condition],
+            "dataset_id": dataset.id,
+            "dataset_version": dataset.version,
+            "content_hash": dataset.content_hash,
+            "model_id": model_row.id,
+            "model_version": model_row.version,
+            "model_seed": model_metadata.get("seed"),
+            "model_algorithm": model_row.algorithm,
+            "calibration_method": model_row.calibration_method,
+            "artifact_sha256": model_row.artifact_sha256,
+            "split_details": {
+                "name": request.split,
+                "strategy": split_info.get("split_strategy"),
+                "algorithm_version": split_info.get("split_algorithm_version"),
+                "seed": split_info.get("seed"),
+                "counts": split_info.get("split_counts"),
+                "train_fraction": split_info.get("train_fraction"),
+                "validation_fraction": split_info.get("validation_fraction"),
+                "test_fraction": split_info.get("test_fraction"),
+            },
+            "seeds": {
+                "experiment": request.seed,
+                "split": split_info.get("seed"),
+                "model": model_metadata.get("seed"),
+            },
+            "cohort_evidence_ids": evidence_ids,
+            "cohort_size": len(evidence_ids),
+        }
         experiment_id = str(uuid4())
         row = ExperimentTable(
             id=experiment_id,
@@ -86,23 +162,14 @@ class ExperimentService:
             dataset_version=dataset.version,
             model_version=model_row.version,
             seed=request.seed,
-            config_json={
-                "split": request.split,
-                "limit": request.limit,
-                "generate_explanation": request.generate_explanation,
-                "faithfulness_sample_size": request.faithfulness_sample_size,
-                "finalize_confidence": self._settings.finalize_confidence,
-                "review_confidence": self._settings.review_confidence,
-                "max_requery_rounds": self._settings.max_requery_rounds,
-                "llm_provider": self._settings.llm_provider,
-                "seed": request.seed,
-            },
+            config_json=config,
             limitations_json=limitations,
             investigation_ids_json=[],
             started_at=utcnow(),
         )
         self._experiments.add(row)
         outcomes: list[dict] = []
+        cases: list[dict] = []
         investigation_ids: list[str] = []
         failures = 0
         fidelity_used = 0
@@ -116,14 +183,35 @@ class ExperimentService:
                         condition=request.condition,
                         generate_explanation=request.generate_explanation,
                     )
-                except VerityError:
+                except VerityError as exc:
                     failures += 1
+                    cases.append(
+                        {
+                            "evidence_id": evidence_id,
+                            "included": False,
+                            "exclusion_reason": exc.message,
+                            "ground_truth_joined_after_investigation": False,
+                        }
+                    )
                     continue
                 truth = self._truth.get(alert.alert_id)
                 if truth is None:
                     failures += 1
+                    cases.append(
+                        {
+                            "evidence_id": evidence_id,
+                            "investigation_id": record.investigation_id,
+                            "included": False,
+                            "exclusion_reason": "Ground truth was missing after the investigation.",
+                            "predicted_label": record.predicted_label,
+                            "calibrated_confidence": record.calibrated_confidence,
+                            "verdict": record.verdict,
+                            "decision_reason": record.decision_reason,
+                            "ground_truth_joined_after_investigation": False,
+                        }
+                    )
                     continue
-                gap = None
+                fidelity = None
                 if (
                     record.explanation
                     and record.explanation.influential_features
@@ -132,36 +220,62 @@ class ExperimentService:
                     fidelity = evaluate_fidelity(
                         predictor, alert.features, record.explanation.influential_features
                     )
-                    gap = fidelity.get("fidelity_gap")
                     fidelity_used += 1
                 tokens = None
                 if record.explanation and record.explanation.prompt_tokens is not None:
                     tokens = (record.explanation.prompt_tokens or 0) + (
                         record.explanation.completion_tokens or 0
                     )
-                outcomes.append(
+                outcome = {
+                    "verdict": record.verdict,
+                    "predicted_label": record.predicted_label,
+                    "truth": truth.label_binary,
+                    "probability_malicious": _probability(record.calibrated_probabilities),
+                    "raw_probability_malicious": _probability(record.raw_scores),
+                    "duration_ms": record.duration_ms or 0.0,
+                    "requery_rounds": record.requery_rounds,
+                    "evidence_count": len(record.evidence_ids),
+                    "retrieval_operations": record.retrieval_operations,
+                    "retrieval_failures": record.retrieval_failures,
+                    "llm_provider": record.explanation_provider,
+                    "explanation_error": record.explanation_error,
+                    "llm_tokens": tokens,
+                    "fidelity_gap": None if fidelity is None else fidelity.get("fidelity_gap"),
+                    "fidelity": fidelity,
+                }
+                outcomes.append(outcome)
+                investigation_ids.append(record.investigation_id)
+                cases.append(
                     {
-                        "verdict": record.verdict,
+                        "evidence_id": evidence_id,
+                        "investigation_id": record.investigation_id,
+                        "included": True,
+                        "exclusion_reason": None,
                         "predicted_label": record.predicted_label,
-                        "truth": truth.label_binary,
-                        "probability_malicious": _probability(record.calibrated_probabilities),
-                        "raw_probability_malicious": _probability(record.raw_scores),
-                        "duration_ms": record.duration_ms or 0.0,
+                        "calibrated_confidence": record.calibrated_confidence,
+                        "calibrated_probability_malicious": outcome["probability_malicious"],
+                        "raw_probability_malicious": outcome["raw_probability_malicious"],
+                        "is_calibrated": record.is_calibrated,
+                        "verdict": record.verdict,
+                        "decision_reason": record.decision_reason,
                         "requery_rounds": record.requery_rounds,
-                        "evidence_count": len(record.evidence_ids),
+                        "requery_reasons": _requery_reasons(record.history),
+                        "evidence_ids": list(record.evidence_ids),
                         "retrieval_operations": record.retrieval_operations,
                         "retrieval_failures": record.retrieval_failures,
-                        "llm_provider": record.explanation_provider,
+                        "duration_ms": record.duration_ms,
+                        "explanation_provider": record.explanation_provider,
                         "explanation_error": record.explanation_error,
-                        "llm_tokens": tokens,
-                        "fidelity_gap": gap,
+                        "fidelity": _public_fidelity(fidelity),
+                        "ground_truth_label": truth.label_binary,
+                        "ground_truth_joined_after_investigation": True,
                     }
                 )
-                investigation_ids.append(record.investigation_id)
         except Exception as exc:
             row.status = "FAILED"
             row.error_message = "The experiment stopped on an unexpected error."
             row.investigation_ids_json = investigation_ids
+            row.metrics_json = {"cases": cases, "n_excluded": failures}
             row.ended_at = utcnow()
             self._experiments.save(row)
             raise ExperimentError(row.error_message) from exc
@@ -171,12 +285,23 @@ class ExperimentService:
                 "Every alert in the experiment failed before a verdict was recorded."
             )
             row.limitations_json = [*limitations, f"{failures} alerts failed."]
+            row.metrics_json = {
+                "cases": cases,
+                "n_excluded": failures,
+                "n_cohort": len(evidence_ids),
+            }
             row.ended_at = utcnow()
             self._experiments.save(row)
             raise ExperimentError(row.error_message)
         if failures:
             limitations.append(f"{failures} alerts failed and were excluded from the metrics.")
-        metrics = experiment_metrics(outcomes, calibration_method=model_row.calibration_method)
+        metrics = experiment_metrics(
+            outcomes,
+            calibration_method=model_row.calibration_method,
+            n_cohort=len(evidence_ids),
+            n_excluded=failures,
+        )
+        metrics["cases"] = cases
         row.status = "COMPLETED"
         row.metrics_json = metrics
         row.limitations_json = limitations
@@ -201,6 +326,33 @@ class ExperimentService:
         if not rows:
             return None
         return _to_response(rows[0])
+
+
+def _requery_reasons(history: list) -> list[str]:
+    reasons: list[str] = []
+    for event in history:
+        if event.state != "REQUERYING":
+            continue
+        reason = event.detail.get("retrieval_reason")
+        if isinstance(reason, str) and reason:
+            reasons.append(reason)
+    return reasons
+
+
+def _public_fidelity(fidelity: dict | None) -> dict | None:
+    if fidelity is None:
+        return None
+    return {
+        "defined": fidelity.get("defined"),
+        "fidelity_gap": fidelity.get("fidelity_gap"),
+        "influential_feature_impact": fidelity.get("influential_feature_impact"),
+        "control_feature_impact": fidelity.get("control_feature_impact"),
+        "cited_features": fidelity.get("cited_features"),
+        "control_features": fidelity.get("control_features"),
+        "deltas": fidelity.get("deltas"),
+        "undefined_reason": fidelity.get("undefined_reason"),
+        "formula": fidelity.get("formula"),
+    }
 
 
 def _probability(scores: dict | None) -> float | None:

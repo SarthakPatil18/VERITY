@@ -12,7 +12,9 @@ def efficiency_report(rows: list[dict]) -> dict:
             "median_latency_ms": None,
             "mean_requery_rounds": None,
             "mean_evidence_count": None,
+            "evidence_volume": None,
             "mean_retrieval_operations": None,
+            "retrieval_operations": None,
             "retrieval_failure_rate": None,
             "llm_calls": 0,
             "llm_failures": 0,
@@ -30,7 +32,9 @@ def efficiency_report(rows: list[dict]) -> dict:
         "median_latency_ms": float(np.median(latency)),
         "mean_requery_rounds": float(rounds.mean()),
         "mean_evidence_count": float(evidence.mean()),
+        "evidence_volume": int(evidence.sum()),
         "mean_retrieval_operations": float(operations.mean()),
+        "retrieval_operations": int(operations.sum()),
         "retrieval_failure_rate": float((failures > 0).mean()),
         "llm_calls": int(
             sum(1 for row in rows if row.get("llm_provider") not in {None, "template"})

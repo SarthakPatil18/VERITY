@@ -212,6 +212,17 @@ class ExperimentRepository:
     def get(self, experiment_id: str) -> ExperimentTable | None:
         return self._session.get(ExperimentTable, experiment_id)
 
+    def find_by_fingerprint(self, fingerprint: str) -> ExperimentTable | None:
+        """Return a completed or running row with this fingerprint. Do not modify it."""
+        rows = self._session.scalars(select(ExperimentTable)).all()
+        for row in rows:
+            config = row.config_json or {}
+            if config.get("run_fingerprint") != fingerprint:
+                continue
+            if row.status in {"COMPLETED", "RUNNING"}:
+                return row
+        return None
+
     def list(self, limit: int, offset: int) -> tuple[list[ExperimentTable], int]:
         total = self._session.scalar(select(func.count()).select_from(ExperimentTable)) or 0
         rows = self._session.scalars(

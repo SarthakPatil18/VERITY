@@ -32,6 +32,11 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--limit", type=int, default=None)
     parser.add_argument("--split", default="test", choices=["test", "validation"])
+    parser.add_argument(
+        "--allow-repeat",
+        action="store_true",
+        help="Store another run with the same configuration. The previous row is not modified.",
+    )
     add_runtime_args(parser)
     args = parser.parse_args()
     settings = settings_from_args(args)
@@ -52,6 +57,7 @@ def main() -> int:
                     seed=args.seed,
                     split=args.split,  # type: ignore[arg-type]
                     limit=args.limit,
+                    allow_repeat=args.allow_repeat,
                 )
             )
             reports.append(result.model_dump(mode="json"))

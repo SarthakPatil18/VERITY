@@ -46,6 +46,8 @@ The default explanation cites logistic contributions. A fidelity gap on that exp
 
 ## Reporting rules
 
+The stored fields and the run commands are in [research/experimental-protocol.md](research/experimental-protocol.md).
+
 - Publish the dataset content hash, model version, seed, condition, thresholds, and whether `limit` truncated the split.
 - Publish limitations stored on the experiment row.
 - Do not fill in a missing cell with a result from another condition or from a paper.

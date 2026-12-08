@@ -153,7 +153,7 @@ python scripts/run_experiments.py \
   --split test
 ```
 
-Omit `--condition` to run all four conditions. `--limit` is recorded in the experiment so a partial run is not quoted as a full-split result. `GET /api/v1/metrics` returns the metric definitions and the stored numbers. The protocol is in [docs/experiment_protocol.md](docs/experiment_protocol.md).
+Omit `--condition` to run all four conditions on the same seeded cohort. `--limit` is recorded so a partial run is not quoted as a full-split result. A second run with the same configuration is refused unless `--allow-repeat` is set, and that flag stores a new row instead of changing the first. `GET /api/v1/metrics` returns the metric definitions and the stored numbers. The protocol is in [docs/research/experimental-protocol.md](docs/research/experimental-protocol.md).
 
 ## Scope
 
