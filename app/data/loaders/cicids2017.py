@@ -13,16 +13,27 @@ from app.data.columns import dedupe_column_names, normalize_column_name
 
 
 def discover_csv_files(path: Path) -> list[Path]:
+    root = path.resolve()
     if path.is_file():
-        if path.suffix.lower() != ".csv":
-            raise DatasetValidationError(f"{path.name} is not a CSV file.")
-        return [path]
+        return [_confine_csv(root.parent, path)]
     if not path.is_dir():
         raise DatasetValidationError("Dataset path does not exist inside the data directory.")
     files = sorted(item for item in path.rglob("*.csv") if item.is_file())
     if not files:
         raise DatasetValidationError(f"No CSV files found under {path.name}.")
-    return files
+    return [_confine_csv(root, item) for item in files]
+
+
+def _confine_csv(root: Path, item: Path) -> Path:
+    """Reject a CSV symlink whose target leaves the dataset directory."""
+    resolved = item.resolve()
+    if not resolved.is_relative_to(root) or not resolved.is_file():
+        raise DatasetValidationError(
+            "A CSV path resolved outside the dataset directory and was rejected."
+        )
+    if resolved.suffix.lower() != ".csv":
+        raise DatasetValidationError(f"{item.name} is not a CSV file.")
+    return resolved
 
 
 def load_csv_files(paths: list[Path], max_bytes: int) -> tuple[pd.DataFrame, list[str], int]:

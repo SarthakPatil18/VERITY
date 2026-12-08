@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     max_evidence_per_action: int = 50
     oracle_max_evidence: int = 200
     max_dataset_bytes: int = 2_000_000_000
+    max_request_bytes: int = 2_000_000
     train_fraction: float = 0.70
     validation_fraction: float = 0.15
     random_seed: int = 42
@@ -56,6 +57,13 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"VERITY_MAX_REQUERY_ROUNDS must be between 0 and {ABSOLUTE_MAX_REQUERY_ROUNDS}."
             )
+        return value
+
+    @field_validator("max_request_bytes")
+    @classmethod
+    def cap_request_bytes(cls, value: int) -> int:
+        if value < 1 or value > 50_000_000:
+            raise ValueError("VERITY_MAX_REQUEST_BYTES must be between 1 and 50000000.")
         return value
 
     @field_validator("llm_max_retries")

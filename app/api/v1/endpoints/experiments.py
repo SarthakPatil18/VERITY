@@ -18,7 +18,7 @@ router = APIRouter(prefix="/experiments")
 @router.get("", response_model=ExperimentListResponse)
 def list_experiments(
     limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=100_000),
     service: ExperimentService = Depends(get_experiment_service),
 ) -> ExperimentListResponse:
     items, total = service.list(limit, offset)

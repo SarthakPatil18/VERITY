@@ -14,7 +14,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.agents.explanation.generator import ExplanationGenerator
 from app.api.errors import register_exception_handlers
-from app.api.middleware import FetchSiteMiddleware
+from app.api.middleware import (
+    FetchSiteMiddleware,
+    RequestSizeMiddleware,
+    UnhandledErrorMiddleware,
+)
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.constants import APP_VERSION
@@ -57,6 +61,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.dataset_cache = DatasetCache()
     app.state.explanation_generator = ExplanationGenerator(build_explanation_provider(settings))
     app.add_middleware(FetchSiteMiddleware)
+    app.add_middleware(RequestSizeMiddleware, max_bytes=settings.max_request_bytes)
+    app.add_middleware(UnhandledErrorMiddleware)
     if settings.cors_origin_list:
         app.add_middleware(
             CORSMiddleware,

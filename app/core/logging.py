@@ -10,17 +10,32 @@ from app.core.config import Settings
 
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_\-]{8,}"),
+    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"(?i)(api[_-]?key[\"']?\s*[:=]\s*)([^\s\"',}]+)"),
     re.compile(r"(?i)(authorization[\"']?\s*[:=]\s*bearer\s+)([^\s\"',}]+)"),
+    re.compile(r"(?i)(bearer\s+)([A-Za-z0-9_\-\.]{12,})"),
+    re.compile(r"([a-z][a-z0-9+\-.]*://[^:\s/]+:)([^@\s/]+)@"),
 )
 
 
 def redact_text(value: str) -> str:
     redacted = value
     redacted = _SECRET_PATTERNS[0].sub("[REDACTED]", redacted)
-    redacted = _SECRET_PATTERNS[1].sub(r"\1[REDACTED]", redacted)
-    redacted = _SECRET_PATTERNS[2].sub(r"\1[REDACTED]", redacted)
+    redacted = _SECRET_PATTERNS[1].sub("[REDACTED]", redacted)
+    redacted = _SECRET_PATTERNS[2].sub("[REDACTED]", redacted)
+    redacted = _SECRET_PATTERNS[3].sub(r"\1[REDACTED]", redacted)
+    redacted = _SECRET_PATTERNS[4].sub(r"\1[REDACTED]", redacted)
+    redacted = _SECRET_PATTERNS[5].sub(r"\1[REDACTED]", redacted)
+    redacted = _SECRET_PATTERNS[6].sub(r"\1[REDACTED]@", redacted)
     return redacted
+
+
+class RedactingFormatter(logging.Formatter):
+    """Redact the rendered line, including a traceback."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_text(super().format(record))
 
 
 class SecretRedactionFilter(logging.Filter):
@@ -46,10 +61,11 @@ def configure_logging(settings: Settings) -> None:
 
     logging.basicConfig(
         level=level,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
         handlers=handlers,
         force=True,
     )
+    formatter = RedactingFormatter("%(asctime)s %(levelname)s %(name)s %(message)s")
     redactor = SecretRedactionFilter()
     for handler in logging.getLogger().handlers:
+        handler.setFormatter(formatter)
         handler.addFilter(redactor)

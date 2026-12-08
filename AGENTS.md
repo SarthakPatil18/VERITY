@@ -111,7 +111,7 @@ Routes live under `/api/v1`. Handlers validate and delegate. Business logic stay
 
 State-changing requests that send `Sec-Fetch-Site` with a value other than `same-origin` or `none` are rejected. Requests that omit the header are allowed. Do not compare `Origin` with `Host`.
 
-Dataset paths supplied to the API must stay inside `VERITY_DATA_DIR`. Scripts that an operator runs locally may open a CSV path the operator passed.
+Dataset paths supplied to the API must stay inside `VERITY_DATA_DIR`. A CSV symlink that resolves outside that directory is rejected. Scripts that an operator runs locally may open a CSV path the operator passed. There is no multipart upload and no authentication. Errors use `{"error": {"code", "message"}}`. List responses omit experiment case logs. Ground-truth labels are joined only on the stored experiment case log, after the controller returns. See `docs/api.md`.
 
 ## Conventions
 

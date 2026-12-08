@@ -17,8 +17,8 @@ ExperimentalCondition = Literal[
 
 class ExperimentCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    dataset_id: str
-    model_id: str
+    dataset_id: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=64)
     condition: ExperimentalCondition
     seed: int = 42
     split: Literal["test", "validation"] = "test"

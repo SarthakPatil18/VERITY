@@ -9,10 +9,10 @@ from pydantic import BaseModel, Field
 
 class DatasetIngestRequest(BaseModel):
     relative_path: str = Field(min_length=1, max_length=500)
-    name: str = "CICIDS2017"
-    source: str = "Canadian Institute for Cybersecurity CICIDS2017"
-    version: str | None = None
-    seed: int = 42
+    name: str = Field(default="CICIDS2017", min_length=1, max_length=200)
+    source: str = Field(default="Canadian Institute for Cybersecurity CICIDS2017", max_length=300)
+    version: str | None = Field(default=None, max_length=64)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
 
 
 class DatasetResponse(BaseModel):

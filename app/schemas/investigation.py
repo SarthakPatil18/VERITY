@@ -43,8 +43,8 @@ class InvestigationDecision(BaseModel):
 
 
 class InvestigationCreateRequest(BaseModel):
-    alert_id: str
-    model_id: str
+    alert_id: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=64)
     condition: ExperimentalCondition = "investigation_bounded_requery"
     generate_explanation: bool = True
 

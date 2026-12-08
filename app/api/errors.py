@@ -7,12 +7,25 @@ import logging
 from fastapi import FastAPI
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from sqlalchemy.exc import OperationalError
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.core.exceptions import VerityError
 
 logger = logging.getLogger(__name__)
+
+_HTTP_CODES = {
+    400: "invalid_request",
+    401: "unauthorized",
+    403: "forbidden",
+    404: "not_found",
+    405: "method_not_allowed",
+    409: "conflict",
+    413: "request_too_large",
+    422: "invalid_request",
+}
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -41,12 +54,32 @@ def register_exception_handlers(app: FastAPI) -> None:
             },
         )
 
-    @app.exception_handler(Exception)
-    async def unexpected(_request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("unhandled error: %s", type(exc).__name__)
+    @app.exception_handler(HTTPException)
+    async def http_error(_request: Request, exc: HTTPException) -> JSONResponse:
+        message = (
+            exc.detail
+            if isinstance(exc.detail, str) and exc.detail.strip()
+            else ("The request could not be completed.")
+        )
         return JSONResponse(
-            status_code=500,
+            status_code=exc.status_code,
             content={
-                "error": {"code": "internal_error", "message": "An unexpected error occurred."}
+                "error": {
+                    "code": _HTTP_CODES.get(exc.status_code, "http_error"),
+                    "message": message[:300],
+                }
+            },
+        )
+
+    @app.exception_handler(OperationalError)
+    async def database_error(_request: Request, exc: OperationalError) -> JSONResponse:
+        logger.error("database error: %s", type(exc).__name__)
+        return JSONResponse(
+            status_code=503,
+            content={
+                "error": {
+                    "code": "database_unavailable",
+                    "message": "The database could not complete the request.",
+                }
             },
         )

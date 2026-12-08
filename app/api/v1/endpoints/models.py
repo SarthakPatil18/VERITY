@@ -20,7 +20,7 @@ router = APIRouter(prefix="/models")
 @router.get("", response_model=ModelListResponse)
 def list_models(
     limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=100_000),
     service: ModelService = Depends(get_model_service),
 ) -> ModelListResponse:
     items, total = service.list(limit, offset)

@@ -319,7 +319,7 @@ class ExperimentService:
 
     def list(self, limit: int, offset: int) -> tuple[list[ExperimentResponse], int]:
         rows, total = self._experiments.list(limit, offset)
-        return [_to_response(row) for row in rows], total
+        return [_to_response(row, include_cases=False) for row in rows], total
 
     def latest(self) -> ExperimentResponse | None:
         rows, _total = self._experiments.list(limit=1, offset=0)
@@ -361,7 +361,7 @@ def _probability(scores: dict | None) -> float | None:
     return float(scores["MALICIOUS"])
 
 
-def _to_response(row: ExperimentTable) -> ExperimentResponse:
+def _to_response(row: ExperimentTable, *, include_cases: bool = True) -> ExperimentResponse:
     return ExperimentResponse(
         experiment_id=row.id,
         name=row.name,
@@ -373,10 +373,27 @@ def _to_response(row: ExperimentTable) -> ExperimentResponse:
         model_version=row.model_version,
         seed=row.seed,
         config=row.config_json or {},
-        metrics=row.metrics_json,
+        metrics=_public_metrics(row.metrics_json, include_cases=include_cases),
         limitations=list(row.limitations_json or []),
         investigation_ids=list(row.investigation_ids_json or []),
         error=row.error_message,
         started_at=row.started_at,
         ended_at=row.ended_at,
     )
+
+
+def _public_metrics(metrics: dict | None, *, include_cases: bool) -> dict | None:
+    """Drop the per-case log from list responses.
+
+    The case log is the large part of a run, and it is also where evaluation
+    joins ground-truth labels after the investigation. Fetch one experiment
+    to read it.
+    """
+    if metrics is None or include_cases:
+        return metrics
+    published = {key: value for key, value in metrics.items() if key != "cases"}
+    cases = metrics.get("cases")
+    if isinstance(cases, list):
+        published["case_count"] = len(cases)
+        published["cases_omitted"] = True
+    return published

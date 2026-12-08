@@ -11,7 +11,7 @@ from app.core.exceptions import AlertValidationError, DatasetValidationError
 
 def resolve_under_root(root: Path, relative: str) -> Path:
     """Resolve `relative` and require it to stay inside `root`."""
-    if not relative or not relative.strip():
+    if not relative or not relative.strip() or "\x00" in relative:
         raise DatasetValidationError("A dataset path is required.")
     raw = Path(relative)
     if raw.is_absolute() or ".." in raw.parts:

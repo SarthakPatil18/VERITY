@@ -126,6 +126,12 @@ def test_dataset_model_alert_investigation_and_experiment(client, settings, synt
     assert stored.status_code == 200
     assert stored.json()["definitions"]["fidelity_gap"]
     assert client.get("/api/v1/experiments/missing").status_code == 404
+    listed_runs = client.get("/api/v1/experiments")
+    assert listed_runs.status_code == 200
+    assert "ground_truth_label" not in listed_runs.text
+    detail = client.get(f"/api/v1/experiments/{experiment.json()['experiment_id']}")
+    assert detail.status_code == 200
+    assert "ground_truth_label" in detail.text
 
 
 def test_invalid_input(client, synthetic_csv) -> None:

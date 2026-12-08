@@ -8,7 +8,9 @@ Errors use one shape:
 {"error": {"code": "not_found", "message": "..."}}
 ```
 
-Validation errors add `details` and omit the raw request body. Dataset failures can add `report`.
+Validation errors add `details` and omit the raw request body. Dataset failures can add `report`. Unknown routes use the same shape. An unexpected failure returns `internal_error` and does not include a traceback. A database failure on a route other than health returns HTTP 503 and `database_unavailable`. The response never includes a connection string.
+
+There is no authentication. Bind the process to localhost. There is no multipart upload. A state-changing request with `Content-Length` above `VERITY_MAX_REQUEST_BYTES` (default 2 MB) returns HTTP 413. List endpoints take `limit` from 1 to 100 and `offset` from 0 to 100000.
 
 ## Health
 
@@ -26,7 +28,7 @@ Validation errors add `details` and omit the raw request body. Dataset failures 
 {"relative_path": "cicids2017", "name": "CICIDS2017", "source": "...", "version": null, "seed": 42}
 ```
 
-`dataset_id` is 1–64 characters: letters, numbers, underscore, hyphen. The server uses that id. Ingest is synchronous and returns the dataset when preparation finishes. `relative_path` is resolved inside `VERITY_DATA_DIR`. Absolute paths and `..` are rejected.
+`dataset_id` is 1–64 characters: letters, numbers, underscore, hyphen. The server uses that id. Ingest is synchronous and returns the dataset when preparation finishes. `relative_path` is a `.csv` file or a directory of CSV files inside `VERITY_DATA_DIR`. Absolute paths, `..`, and a CSV symlink that resolves outside that directory are rejected. The files must fit in `VERITY_MAX_DATASET_BYTES`.
 
 `GET /api/v1/datasets/{dataset_id}/status` returns the same record, including class counts, split strategy, warnings, and limitations. There is no background ingest job.
 
@@ -66,7 +68,7 @@ Feature mode, for an alert that is not in a dataset:
 {"features": {"flow_duration": 1200, "total_fwd_packets": 4}}
 ```
 
-Sending both, or sending a ground-truth key such as `label`, is HTTP 422. `GET /api/v1/alerts/{alert_id}` returns features and identity only.
+Sending both, or sending a ground-truth key such as `label`, is HTTP 422. A feature map can hold at most 256 names. `GET /api/v1/alerts/{alert_id}` returns features and identity only. It does not return a ground-truth label.
 
 ## Investigations
 
@@ -83,7 +85,7 @@ Sending both, or sending a ground-truth key such as `label`, is HTTP 422. `GET /
 
 `condition` is one of `ml_baseline`, `investigation_no_requery`, `investigation_bounded_requery`, `oracle_retrieval`.
 
-`GET /api/v1/investigations/{investigation_id}` returns the stored record: verdict, predicted label, raw scores, calibrated confidence, evidence, retrieval actions, history, timings, model and dataset versions, and explanation or `explanation_error`.
+`GET /api/v1/investigations/{investigation_id}` returns the stored record: verdict, predicted label, raw scores, calibrated confidence, evidence, retrieval actions, history, timings, model and dataset versions, and explanation or `explanation_error`. Evidence text is data. It is not executed. The record does not include a ground-truth label. The explanation cannot replace the verdict.
 
 ## Experiments
 
@@ -105,7 +107,7 @@ Sending both, or sending a ground-truth key such as `label`, is HTTP 422. `GET /
 
 `split` is `test` or `validation`. Training rows are rejected as an experiment split by not being offered. `limit` keeps the run reproducible but the stored limitations say it was not the full split.
 
-`GET /api/v1/experiments` lists runs. `GET /api/v1/experiments/{experiment_id}` returns config, metrics, limitations, and investigation ids.
+`GET /api/v1/experiments` lists runs. The list omits the per-case log (`cases_omitted` and `case_count` replace it). `GET /api/v1/experiments/{experiment_id}` returns config, metrics, limitations, investigation ids, and the case log. That log is where ground-truth labels are joined, after the investigation has finished. Labels are not on the alert or investigation responses.
 
 ## Metrics
 
@@ -123,6 +125,8 @@ Sending both, or sending a ground-truth key such as `label`, is HTTP 422. `GET /
 | 403 | Cross-site state-changing request |
 | 404 | Unknown id |
 | 409 | Dataset id already used, or model artifact missing |
+| 413 | Request body larger than `VERITY_MAX_REQUEST_BYTES` |
 | 422 | Request body failed validation |
 | 500 | Unexpected error, message sanitized |
-| 503 | Health check cannot reach the database |
+| 502 | Retrieval failed |
+| 503 | Health check or another route cannot use the database |

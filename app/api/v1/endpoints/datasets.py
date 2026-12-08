@@ -14,7 +14,7 @@ router = APIRouter(prefix="/datasets")
 @router.get("", response_model=DatasetListResponse)
 def list_datasets(
     limit: int = Query(default=20, ge=1, le=100),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=100_000),
     service: DatasetService = Depends(get_dataset_service),
 ) -> DatasetListResponse:
     items, total = service.list(limit, offset)
@@ -29,10 +29,11 @@ def ingest_dataset(
     body: DatasetIngestRequest,
     service: DatasetService = Depends(get_dataset_service),
 ) -> DatasetResponse:
-    """`dataset_id` in the path is ignored. The server assigns the id.
+    """Register `dataset_id` from the CSVs at `relative_path`.
 
-    The path keeps the contract from the research brief. Clients should use the
-    id in the response.
+    The path is a directory or a `.csv` file inside `VERITY_DATA_DIR`. The
+    server does not accept a multipart upload. The id in the path is the id
+    that is stored.
     """
     return service.ingest(
         dataset_id=dataset_id,

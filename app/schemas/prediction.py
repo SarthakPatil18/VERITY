@@ -32,9 +32,9 @@ class PredictionResult(BaseModel):
 
 
 class ModelTrainRequest(BaseModel):
-    dataset_id: str
-    name: str = "logistic_baseline"
-    seed: int = 42
+    dataset_id: str = Field(min_length=1, max_length=64)
+    name: str = Field(default="logistic_baseline", min_length=1, max_length=200)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
     calibration: Literal["sigmoid", "isotonic"] = "sigmoid"
 
 
