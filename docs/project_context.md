@@ -1,7 +1,8 @@
-# VERITY — Project Context & Agent Instructions
+# VERITY — original project brief
 
-> Read this file before writing code, modifying architecture, adding dependencies, or implementing a feature.
-> This is the project's source of truth for its purpose, research objectives, architecture, technical boundaries, and engineering conventions.
+This file is the original brief. It is not a description of the code in this repository.
+
+The implemented backend is documented in [README.md](../README.md) and [docs/README.md](README.md). Where this brief mentions XGBoost, a React dashboard, authentication, endpoint or user logs, or a production SOC deployment, those items are not in the code. The baseline is class-weighted logistic regression. There is no frontend and no authentication. SQLite is what has been tested. Do not treat a plan in this file as a result.
 
 ---
 

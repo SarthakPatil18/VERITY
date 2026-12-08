@@ -1,5 +1,30 @@
 # CICIDS2017
 
+The files are not in this repository. Nothing in the test suite is a CICIDS2017 result. A successful ingest of a synthetic or unrelated CSV is not a CICIDS result either. The metadata records the hashes and the strategy that actually ran.
+
+## Ingest
+
+1. Unpack `GeneratedLabelledFlows` when the run needs IP relationships. Use `MachineLearningCSV` only when a baseline without retrieval is enough.
+2. Place the CSVs under `VERITY_DATA_DIR`, for example `data/cicids2017/`.
+3. Inspect, then register:
+
+```bash
+python scripts/inspect_dataset.py --csv data/cicids2017
+python scripts/train_baseline.py --csv data/cicids2017 --dataset-id cicids2017 --seed 42
+```
+
+`train_baseline.py` ingests and fits. To ingest without training:
+
+```bash
+curl -s -X POST http://127.0.0.1:8741/api/v1/datasets/cicids2017/ingest \
+  -H 'Content-Type: application/json' \
+  -d '{"relative_path":"cicids2017","name":"CICIDS2017","seed":42}'
+```
+
+The path is relative to `VERITY_DATA_DIR`. Absolute paths, `..`, and a CSV symlink that leaves that directory are rejected. The server does not accept a multipart upload. Ingest is synchronous. The response is the dataset record when preparation finishes, including class counts, the split strategy, warnings, and limitations. There is no published score in that response.
+
+`GET /api/v1/datasets/cicids2017/status` returns the same record later.
+
 ## Source
 
 Canadian Institute for Cybersecurity, University of New Brunswick.

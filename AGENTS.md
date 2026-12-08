@@ -8,20 +8,13 @@ This file is the engineering contract for the implemented backend. The original 
 
 - It does not claim to have invented multi-agent investigation or evidence enrichment.
 - It does not ship fabricated accuracy, latency, or fidelity numbers. Metrics are computed from a run and stored with that run.
-- It does not include a frontend. Person 3's UI work is deferred.
+- It does not include a frontend.
 - It is a modular monolith. Do not add Redis, Celery, Kafka, Kubernetes, a vector database, or a distributed agent framework without a recorded reason.
 - It is for local research. It does not authenticate callers and is not a production SOC control.
 
-## Ownership
+## Scope of this repository
 
-No separate team-allocation file was in the repository. The four roles below are the intended ownership and should be preserved:
-
-| Person | Owns |
-| --- | --- |
-| 1 | Backend architecture, API, investigation orchestration, integration |
-| 2 | Dataset engineering, preprocessing, ML baseline, calibration, evaluation |
-| 3 | Frontend and UX. Not started in this repository |
-| 4 | Evidence retrieval, re-query policy, explanation, faithfulness, research QA |
+This tree is the backend. A later client would call `/api/v1`. It is not part of this repository. The original brief in `docs/project_context.md` is not the implementation spec.
 
 ## Research conditions
 

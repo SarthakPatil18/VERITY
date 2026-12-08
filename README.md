@@ -4,7 +4,7 @@
 
 Research backend for security-alert investigation. VERITY asks whether a bounded, uncertainty-driven lookup of related network flows can improve an investigation, and whether that benefit justifies the extra latency and complexity.
 
-The service compares four conditions on the same model and the same split. It records the metrics of each run. It does not ship a precomputed result, and it does not include a frontend.
+The service compares four conditions on the same model and the same split. It records the metrics of each run. It does not ship a precomputed result, and it does not include a frontend. The page index is [docs/README.md](docs/README.md).
 
 ## Investigation path
 
@@ -35,7 +35,7 @@ The oracle is an upper bound on related-flow context. It is not an upper bound o
 
 ## Stack
 
-Python 3.11+ (developed on 3.12), FastAPI, Pydantic v2, Uvicorn, SQLAlchemy 2, Alembic, pandas, NumPy, scikit-learn, and joblib. SQLite is the local database. PostgreSQL is used when `VERITY_DATABASE_URL` points at it. pytest and Ruff are the test and lint tools.
+Python 3.11+ (developed on 3.12), FastAPI, Pydantic v2, Uvicorn, SQLAlchemy 2, Alembic, pandas, NumPy, scikit-learn, and joblib. SQLite is the local database and the one the tests use. A PostgreSQL URL is accepted by the settings and has not been executed in this workspace. pytest, Ruff, and mypy are the checks.
 
 Logistic regression is the baseline. Its coefficients support the fidelity check.
 
@@ -45,13 +45,13 @@ Logistic regression is the baseline. Its coefficients support the fidelity check
 app/        API, investigation workflow, data, model, evaluation
 tests/      unit, integration, API, and fidelity tests
 scripts/    inspect, train, evaluate, run experiments
-docs/       architecture, API, dataset, methodology, decisions
+docs/       architecture, API, schema, training, investigation, operations
 alembic/    schema migration
 artifacts/  local frames and model files (not committed)
 data/       local CSV folder (not committed)
 ```
 
-Engineering rules for further work are in [AGENTS.md](AGENTS.md). The original project brief is in [docs/project_context.md](docs/project_context.md).
+Engineering rules for further work are in [AGENTS.md](AGENTS.md). The documentation map is [docs/README.md](docs/README.md). [docs/project_context.md](docs/project_context.md) is the original brief, not a description of this code.
 
 ## Setup
 
@@ -62,7 +62,7 @@ pip install -e ".[dev]"
 cp .env.example .env
 ```
 
-Settings use the `VERITY_` prefix. `.env` stays local.
+Settings use the `VERITY_` prefix. `.env` stays local. The full list is in [docs/operations.md](docs/operations.md).
 
 | Variable | Purpose |
 | --- | --- |

@@ -20,7 +20,7 @@ Retrieved flows are data. The user message keeps the finished case outside `<unt
 
 ## Fidelity gap
 
-The project definition, also in ADR 0005, is:
+The project definition, also in [ADR 0005](decisions/0005-fidelity-gap.md), is not a published standard:
 
 `FG = CFI - IFI`
 

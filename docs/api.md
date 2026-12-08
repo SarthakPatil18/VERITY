@@ -130,3 +130,38 @@ Sending both, or sending a ground-truth key such as `label`, is HTTP 422. A feat
 | 500 | Unexpected error, message sanitized |
 | 502 | Retrieval failed |
 | 503 | Health check or another route cannot use the database |
+
+## Example requests
+
+The process in these examples is `http://127.0.0.1:8741`. Replace the ids with values returned by the previous call. A CICIDS path works only after those CSVs are on disk. These bodies do not contain a result.
+
+```bash
+curl -s http://127.0.0.1:8741/api/v1/health/live
+curl -s http://127.0.0.1:8741/api/v1/health/ready
+
+curl -s -X POST http://127.0.0.1:8741/api/v1/datasets/cicids2017/ingest \
+  -H 'Content-Type: application/json' \
+  -d '{"relative_path":"cicids2017","name":"CICIDS2017","seed":42}'
+
+curl -s -X POST http://127.0.0.1:8741/api/v1/models/train \
+  -H 'Content-Type: application/json' \
+  -d '{"dataset_id":"cicids2017","name":"logistic_baseline","seed":42,"calibration":"sigmoid"}'
+
+curl -s -X POST http://127.0.0.1:8741/api/v1/models/evaluate \
+  -H 'Content-Type: application/json' \
+  -d '{"model_id":"<model-id>","split":"test"}'
+
+curl -s -X POST http://127.0.0.1:8741/api/v1/alerts \
+  -H 'Content-Type: application/json' \
+  -d '{"dataset_id":"cicids2017","evidence_id":"<evidence-id>"}'
+
+curl -s -X POST http://127.0.0.1:8741/api/v1/investigations \
+  -H 'Content-Type: application/json' \
+  -d '{"alert_id":"<alert-id>","model_id":"<model-id>","condition":"investigation_bounded_requery","generate_explanation":true}'
+
+curl -s -X POST http://127.0.0.1:8741/api/v1/experiments \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"test-split","dataset_id":"cicids2017","model_id":"<model-id>","condition":"ml_baseline","seed":42,"split":"test"}'
+
+curl -s http://127.0.0.1:8741/api/v1/metrics
+```
