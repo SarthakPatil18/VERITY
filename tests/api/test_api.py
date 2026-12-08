@@ -21,6 +21,13 @@ def test_health(client) -> None:
     assert body["status"] == "ok"
     assert body["database"] == "ok"
     assert body["version"]
+    live = client.get("/api/v1/health/live")
+    assert live.status_code == 200
+    assert live.json()["status"] == "ok"
+    assert "database" not in live.json()
+    ready = client.get("/api/v1/health/ready")
+    assert ready.status_code == 200
+    assert ready.json()["database"] == "ok"
 
 
 def test_cross_site_post_is_rejected_and_get_is_not(client) -> None:

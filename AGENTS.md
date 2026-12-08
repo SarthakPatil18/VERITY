@@ -103,7 +103,7 @@ IFI is the mean absolute change in calibrated P(MALICIOUS) when each cited featu
 
 PostgreSQL is the intended shared database. SQLite is the local default (`VERITY_DATABASE_URL`). ORM tables hold dataset metadata, model metadata, alerts, ground truth, investigations, and experiments. Flow frames are pickle files and models are joblib files under `VERITY_ARTIFACT_DIR`. Do not put the CSV or the model binary in a table.
 
-`alembic upgrade head` creates the schema from the SQLAlchemy metadata (revision `0001_initial`). Local startup also calls `create_all` when `VERITY_AUTO_CREATE_TABLES` is true. Change a table and the migration together.
+`alembic upgrade head` applies revision `0001_initial`, which creates the six tables explicitly. `alembic downgrade base` drops those tables in foreign-key order and leaves unrelated tables alone. Local startup also calls `create_all` when `VERITY_AUTO_CREATE_TABLES` is true. Change a table and add a new revision together. SQLite is tested. PostgreSQL was not available in the environment that wrote `docs/deployment.md`, so that engine remains unverified. Dataset ids are `String(64)` so a configured id fits a length-enforcing database.
 
 ## API
 

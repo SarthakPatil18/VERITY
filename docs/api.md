@@ -14,9 +14,9 @@ There is no authentication. Bind the process to localhost. There is no multipart
 
 ## Health
 
-`GET /api/v1/health`
+`GET /api/v1/health/live` returns `status: ok` and the version. It does not open the database.
 
-`status` is `ok` or `degraded`. The database field is `ok` or `unavailable`. A failed database check returns HTTP 503.
+`GET /api/v1/health/ready` and `GET /api/v1/health` run `SELECT 1`. `status` is `ok` or `degraded`. The database field is `ok` or `unavailable`. A failed database check returns HTTP 503.
 
 ## Datasets
 

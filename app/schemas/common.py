@@ -23,6 +23,11 @@ class HealthResponse(BaseModel):
     database: str
 
 
+class LivenessResponse(BaseModel):
+    status: str
+    version: str
+
+
 class Page(BaseModel):
     total: int
     limit: int = Field(ge=1)

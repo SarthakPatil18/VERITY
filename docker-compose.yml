@@ -1,0 +1,53 @@
+# Local API and PostgreSQL. This is not a production cluster.
+# Bind stays on localhost. Change the database password before sharing the machine.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: verity
+      POSTGRES_PASSWORD: verity
+      POSTGRES_DB: verity
+    volumes:
+      - verity_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U verity -d verity"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      VERITY_DATABASE_URL: postgresql+psycopg://verity:verity@db:5432/verity
+      VERITY_HOST: 0.0.0.0
+      VERITY_PORT: "8741"
+      VERITY_AUTO_CREATE_TABLES: "false"
+      VERITY_ARTIFACT_DIR: /app/artifacts
+      VERITY_DATA_DIR: /app/data
+      VERITY_LOG_DIR: /app/logs
+      VERITY_ENVIRONMENT: local
+      VERITY_LLM_PROVIDER: template
+    ports:
+      - "127.0.0.1:8741:8741"
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./data:/app/data
+      - ./logs:/app/logs
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8741/api/v1/health/ready')",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  verity_pg:

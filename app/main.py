@@ -6,6 +6,7 @@ Run with:
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 
 import uvicorn
@@ -28,6 +29,8 @@ from app.services.dataset_cache import DatasetCache
 from app.storage.database import create_session_factory
 from app.storage.tables import Base
 
+logger = logging.getLogger(__name__)
+
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
@@ -39,9 +42,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        logger.info("VERITY starting %s", app.state.settings.public_dict())
         if app.state.settings.auto_create_tables:
             Base.metadata.create_all(bind=app.state.engine)
         yield
+        logger.info("VERITY disposing the database engine")
         app.state.engine.dispose()
 
     app = FastAPI(

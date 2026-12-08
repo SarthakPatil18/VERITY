@@ -82,7 +82,7 @@ SQLite is created on startup when `VERITY_AUTO_CREATE_TABLES` is true. For a mig
 alembic upgrade head
 ```
 
-Flow tables and model binaries are files, not database rows.
+Flow tables and model binaries are files under `VERITY_ARTIFACT_DIR`, not database rows. Liveness is `GET /api/v1/health/live`. Readiness is `GET /api/v1/health/ready`. Local Compose for the API and PostgreSQL is in [docs/deployment.md](docs/deployment.md). PostgreSQL itself has not been executed in this workspace.
 
 ## Run
 
@@ -90,6 +90,8 @@ Flow tables and model binaries are files, not database rows.
 uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8741
 ```
 
+- Liveness: `GET /api/v1/health/live`
+- Readiness: `GET /api/v1/health/ready`
 - Health: `GET /api/v1/health`
 - API reference: `GET /docs`
 - Contract notes: [docs/api.md](docs/api.md)

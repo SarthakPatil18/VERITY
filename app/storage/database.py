@@ -18,9 +18,11 @@ def create_session_factory(settings: Settings) -> tuple[Engine, sessionmaker[Ses
     url = settings.database_url
     kwargs: dict = {"future": True}
     if url.startswith("sqlite"):
-        kwargs["connect_args"] = {"check_same_thread": False}
+        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
         if url.endswith(":memory:") or url.endswith(":memory:?cache=shared"):
             kwargs["poolclass"] = StaticPool
+    else:
+        kwargs["pool_pre_ping"] = True
     engine = create_engine(url, **kwargs)
     if url.startswith("sqlite"):
 
@@ -28,6 +30,8 @@ def create_session_factory(settings: Settings) -> tuple[Engine, sessionmaker[Ses
         def _enable_foreign_keys(dbapi_connection, _connection_record) -> None:  # noqa: ANN001
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            if ":memory:" not in url:
+                cursor.execute("PRAGMA journal_mode=WAL")
             cursor.close()
 
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
