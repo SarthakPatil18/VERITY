@@ -28,8 +28,15 @@ class EvidenceSufficiency(BaseModel):
 
 
 class InvestigationDecision(BaseModel):
+    """Stopping decision.
+
+    `confidence_band` is the classifier band. `sufficiency` is the evidence
+    assessment. Neither field is derived from the other.
+    """
+
     kind: str
     reason: str
+    confidence_band: str | None = None
     information_gap: str | None = None
     action: str | None = None
     sufficiency: EvidenceSufficiency

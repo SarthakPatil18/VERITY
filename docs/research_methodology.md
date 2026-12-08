@@ -16,7 +16,7 @@ The classifier contributes a label and a calibrated probability of that label, w
 
 1. **Conventional baseline.** The logistic regression label is the verdict. There is no retrieval and no `NEEDS_REVIEW` from the policy. This is the score a flow-only model already provides.
 2. **Investigation without re-query.** The alert flow is in evidence. Borderline cases that still have unseen related flows are referred, because the policy's context requirement is unmet.
-3. **Bounded re-query.** Up to two lookups can satisfy the source-IP gap and the destination-IP gap. If they do, a borderline case can be finalized as the classifier's label. The score is unchanged.
+3. **Bounded re-query.** Up to two lookups can satisfy the source-IP gap and the destination-IP gap when those endpoints exist and the store has other flows. If both gaps are retrieved or genuinely unavailable, a borderline case can be finalized as the classifier's label. A missing IP, an empty result, or a record that does not share the endpoint stays `NEEDS_REVIEW`. The score is unchanged. The status rules are in [evidence_sufficiency.md](evidence_sufficiency.md).
 4. **Oracle retrieval.** All implemented relationships are fetched once, without labels, and the policy then decides with re-query turned off. This bounds how much related-flow context the store can show. It does not bound accuracy, because the model never sees that context.
 
 ## What would count as a benefit

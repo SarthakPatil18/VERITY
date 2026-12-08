@@ -20,7 +20,7 @@ alert
   → read-only explanation
 ```
 
-The classifier scores the alert flow only. Retrieved flows can move a borderline case between a recorded label and `NEEDS_REVIEW`. They do not change the score. Ground-truth labels stay out of the model and out of the re-query policy.
+The classifier scores the alert flow only. Retrieved flows can move a borderline case between a recorded label and `NEEDS_REVIEW`. They do not change the score. A low calibrated confidence is referred without a further lookup. Ground-truth labels stay out of the model and out of the re-query policy. The evidence rules are in [docs/evidence_sufficiency.md](docs/evidence_sufficiency.md).
 
 ## Conditions
 

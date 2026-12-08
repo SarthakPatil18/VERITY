@@ -118,6 +118,8 @@ def test_real_store_two_rounds_do_not_expose_labels(settings) -> None:
                 dataset_id="d",
                 evidence_id="alert",
                 features={"flow_duration": 10.0, "total_fwd_packets": 1000.0},
+                source_ip="10.0.0.8",
+                destination_ip="10.0.0.1",
                 split="test",
             ),
             condition="investigation_bounded_requery",
@@ -137,6 +139,152 @@ def test_real_store_two_rounds_do_not_expose_labels(settings) -> None:
         assert "label_binary" not in dumped
         assert "label_original" not in dumped
     assert record.verdict == "MALICIOUS"
+
+
+def _borderline_controller(store: EvidenceStore):
+    from app.agents.pattern_matching.matcher import PatternMatcher
+    from app.agents.reasoning.policy import PolicyConfig, RequeryPolicy
+    from app.services.investigation_controller import InvestigationController
+
+    class Repo:
+        def start(self, *args, **kwargs):
+            return None
+
+        def save_verdict(self, record):
+            return None
+
+        def save_explanation(self, *args, **kwargs):
+            return None
+
+        def save_explanation_error(self, *args, **kwargs):
+            return None
+
+        def mark_completed(self, *args, **kwargs):
+            return None
+
+    class Borderline:
+        def predict(self, features):
+            return PredictionResult(
+                model_name="logistic_baseline",
+                model_version="1",
+                predicted_label="MALICIOUS",
+                raw_scores={"BENIGN": 0.3, "MALICIOUS": 0.7},
+                calibrated_confidence=0.7,
+                calibrated_probabilities={"BENIGN": 0.3, "MALICIOUS": 0.7},
+                is_calibrated=True,
+                feature_contributions={"total_fwd_packets": 1.0},
+            )
+
+    return InvestigationController(
+        matcher=PatternMatcher(Borderline()),
+        retriever=DatasetEvidenceRetriever(store),
+        policy=RequeryPolicy(PolicyConfig()),
+        explainer=ExplanationGenerator(TemplateExplanationProvider()),
+        repository=Repo(),
+        policy_config=PolicyConfig(),
+    )
+
+
+def test_single_flow_with_ips_has_no_related_flows(settings) -> None:
+    from app.services.investigation_controller import ControllerRequest
+
+    frame = requery_topology().iloc[[0]].reset_index(drop=True)
+    store = EvidenceStore(frame, ["flow_duration", "total_fwd_packets"], dataset_id="d")
+    record = _borderline_controller(store).run(
+        ControllerRequest(
+            alert=AlertContext(
+                alert_id="a1",
+                dataset_id="d",
+                evidence_id="alert",
+                features={"flow_duration": 10.0, "total_fwd_packets": 1000.0},
+                source_ip="10.0.0.8",
+                destination_ip="10.0.0.1",
+                split="test",
+            ),
+            condition="investigation_bounded_requery",
+            model_id="m",
+            model_name="logistic_baseline",
+            model_version="1",
+            dataset_version="v",
+            max_requery_rounds=2,
+            generate_explanation=False,
+            allowed_features=("flow_duration", "total_fwd_packets"),
+        )
+    )
+    assert record.requery_rounds == 0
+    assert record.decision_reason == "borderline_context_resolved"
+    assert record.evidence_ids == ["alert"]
+
+
+def test_store_without_ips_is_missing_endpoint_not_resolved(settings) -> None:
+    import pandas as pd
+
+    from app.services.investigation_controller import ControllerRequest
+
+    frame = requery_topology().iloc[[0]].copy()
+    frame["source_ip"] = pd.NA
+    frame["destination_ip"] = pd.NA
+    store = EvidenceStore(frame, ["flow_duration", "total_fwd_packets"], dataset_id="d")
+    record = _borderline_controller(store).run(
+        ControllerRequest(
+            alert=AlertContext(
+                alert_id="a1",
+                dataset_id="d",
+                evidence_id="alert",
+                features={"flow_duration": 10.0, "total_fwd_packets": 1000.0},
+                split="test",
+            ),
+            condition="investigation_bounded_requery",
+            model_id="m",
+            model_name="logistic_baseline",
+            model_version="1",
+            dataset_version="v",
+            max_requery_rounds=9,
+            generate_explanation=False,
+            allowed_features=("flow_duration", "total_fwd_packets"),
+        )
+    )
+    assert record.requery_rounds == 0
+    assert record.decision_reason == "missing_endpoint"
+    assert record.verdict == "NEEDS_REVIEW"
+
+
+def test_oracle_neighborhood_keeps_provenance_and_no_labels(settings) -> None:
+    from app.services.investigation_controller import ControllerRequest
+
+    store = EvidenceStore(
+        requery_topology(), ["flow_duration", "total_fwd_packets"], dataset_id="d"
+    )
+    record = _borderline_controller(store).run(
+        ControllerRequest(
+            alert=AlertContext(
+                alert_id="a1",
+                dataset_id="d",
+                evidence_id="alert",
+                features={"flow_duration": 10.0, "total_fwd_packets": 1000.0},
+                source_ip="10.0.0.8",
+                destination_ip="10.0.0.1",
+                split="test",
+            ),
+            condition="oracle_retrieval",
+            model_id="m",
+            model_name="logistic_baseline",
+            model_version="1",
+            dataset_version="v",
+            max_requery_rounds=2,
+            generate_explanation=False,
+            allowed_features=("flow_duration", "total_fwd_packets"),
+        )
+    )
+    assert record.requery_rounds == 0
+    assert record.decision_reason == "borderline_context_resolved"
+    assert {item.evidence_id for item in record.evidence} == {"alert", "source-peer", "dest-peer"}
+    for item in record.evidence:
+        dumped = item.model_dump()
+        assert "label_binary" not in dumped
+        assert "label_original" not in dumped
+        assert item.source_file == "synthetic.csv"
+        assert item.retrieval_reason
 
 
 def test_explanation_failure_leaves_the_sql_verdict(settings, tmp_path) -> None:

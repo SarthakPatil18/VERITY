@@ -16,7 +16,9 @@ States recorded in the investigation history:
 8. `EXPLAINED` — a structured explanation was stored.
 9. `COMPLETED` — the record is closed. Explanation failure skips `EXPLAINED` and still completes.
 
-`ml_baseline` skips retrieval. A model failure or a failed initial retrieval still commits `NEEDS_REVIEW` when the investigation has already started. An invalid alert raises before a row is inserted.
+`ml_baseline` skips retrieval. A model failure or a failed initial retrieval still commits `NEEDS_REVIEW` when the investigation has already started. An invalid alert raises before a row is inserted. An illegal state edge raises `invalid_investigation_state` and is not appended to the history.
+
+The stopping policy reads classifier confidence and evidence sufficiency as separate inputs. Sufficiency statuses, including a missing endpoint and contradictory records, are defined in [evidence_sufficiency.md](evidence_sufficiency.md). The controller rejects a record that repeats an evidence id or that does not satisfy the relationship it claims, and it will not start a third re-query round.
 
 ## Conditions
 

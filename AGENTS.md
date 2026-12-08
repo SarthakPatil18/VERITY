@@ -38,15 +38,22 @@ The classifier scores only the alert flow. Extra flows do not change that score.
 
 ## Stopping policy
 
-Confidence and evidence sufficiency are different.
+Three facts stay independent: the classifier band, the evidence-sufficiency status of each required gap, and the investigation outcome. The exact status rules are in [docs/evidence_sufficiency.md](docs/evidence_sufficiency.md).
 
-- Calibrated P(predicted class) at or above `finalize_confidence` (default 0.85) finalizes on the alert flow.
-- Calibrated P(predicted class) below `review_confidence` (default 0.55) returns `NEEDS_REVIEW` and does not retrieve. Unlabeled neighbors are not treated as confirmation, so retrieval would not change the verdict.
-- Between those thresholds, the policy may request `same_source_ip` and then `same_destination_ip`, in that order, only when the store reports unseen candidates.
-- A required gap is resolved when at least one new flow was retrieved or the store has no candidates. An empty retrieval after a positive candidate count is `no_new_evidence` and yields `NEEDS_REVIEW`.
-- An uncalibrated score is never treated as a probability. Investigation conditions return `NEEDS_REVIEW` with reason `uncalibrated_score`. The baseline condition still reports the classifier's own label and sets `is_calibrated` to false.
+Bands, using `finalize_confidence` (default 0.85) and `review_confidence` (default 0.55):
 
-The controller is the only component that increments the re-query count. The hard cap is 2, even if a caller passes a larger number. `same_conversation` and `temporal_neighborhood` are implemented for the oracle and for direct store tests. They are not separate re-query steps: conversation is the intersection of the two IP relationships, and the public timestamps are too coarse to treat a time window as an independent evidence source.
+- `high`: calibrated P(predicted class) ≥ 0.85. Outcome `FINALIZE`. No re-query.
+- `borderline`: 0.55 ≤ calibrated confidence < 0.85. Outcome depends on sufficiency.
+- `low`: calibrated confidence < 0.55. Outcome `NEEDS_REVIEW`. No re-query. The alert flow may already have been collected, because the band is known only after prediction.
+- `uncalibrated`: no calibrator, or no calibrated confidence. Investigation conditions return `NEEDS_REVIEW` with reason `uncalibrated_score`. The baseline condition still reports the classifier's own label and sets `is_calibrated` to false. An uncalibrated score is never treated as a probability.
+
+A value of exactly 0.55 is borderline, not low.
+
+For a borderline case the controller may request `same_source_ip` and then `same_destination_ip`, in that order, and only when that gap is `open` (the endpoint exists and the store reports unseen candidates). A gap is not resolved by a missing IP, an empty result, a duplicate id, or a record that does not share the requested endpoint. Those cases become `NEEDS_REVIEW` with reasons `missing_endpoint`, `no_new_evidence`, or `contradictory_evidence`. A store that has the endpoint and no candidates is `unavailable` and can finalize as `borderline_context_resolved`.
+
+The controller is the only component that increments the re-query count. The hard cap is 2, even if a caller passes a larger number, and it is checked again before each round. `same_conversation` and `temporal_neighborhood` are implemented for the oracle and for direct store tests. They are not separate re-query steps: conversation is the intersection of the two IP relationships, and the public timestamps are too coarse to treat a time window as an independent evidence source.
+
+Every retrieval history event records why the retrieval ran. Accepted evidence keeps its source file, source row, action, and relationship. Duplicate ids and records that fail the relationship check are listed on that event and are not added to the evidence used for the verdict. The explanation runs after the verdict is saved and cannot change the verdict, the raw scores, or the calibrated confidence.
 
 ## Evidence
 

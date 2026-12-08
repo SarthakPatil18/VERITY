@@ -25,7 +25,7 @@ Run all four, with the same dataset version, model version, seed, and thresholds
 - `investigation_bounded_requery`
 - `oracle_retrieval`
 
-Thresholds default to finalize at 0.85 and review below 0.55. The re-query cap is 2. Changing them changes the experiment and must be written down.
+Thresholds default to finalize at 0.85 and review below 0.55. Exactly 0.55 is borderline. The re-query cap is 2. Changing them changes the experiment and must be written down. Evidence sufficiency is scored separately from those bands; see [evidence_sufficiency.md](evidence_sufficiency.md).
 
 ## Metrics computed from the run
 

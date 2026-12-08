@@ -40,6 +40,11 @@ class PredictionInputError(VerityError):
     status_code = 422
 
 
+class InvestigationStateError(VerityError):
+    code = "invalid_investigation_state"
+    status_code = 500
+
+
 class AlertValidationError(VerityError):
     code = "invalid_alert"
     status_code = 422

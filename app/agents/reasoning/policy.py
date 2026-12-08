@@ -42,15 +42,29 @@ class RequeryPolicy:
         rounds_used: int,
         max_rounds: int,
         requery_enabled: bool,
+        source_ip: str | None,
+        destination_ip: str | None,
+        contradictory: set[str] | None = None,
     ) -> InvestigationDecision:
-        sufficiency = assess_sufficiency(evidence, availability, attempted)
-        if not prediction.is_calibrated or prediction.calibrated_confidence is None:
-            return _decision("NEEDS_REVIEW", "uncalibrated_score", sufficiency)
-        confidence = prediction.calibrated_confidence
-        if confidence >= self._config.finalize_confidence:
-            return _decision("FINALIZE", "high_calibrated_confidence", sufficiency)
-        if confidence < self._config.review_confidence:
-            return _decision("NEEDS_REVIEW", "low_calibrated_confidence", sufficiency)
+        sufficiency = assess_sufficiency(
+            evidence,
+            availability,
+            attempted,
+            source_ip=source_ip,
+            destination_ip=destination_ip,
+            contradictory=contradictory,
+        )
+        band = confidence_band(
+            prediction,
+            finalize_at=self._config.finalize_confidence,
+            review_below=self._config.review_confidence,
+        )
+        if band == "uncalibrated":
+            return _decision("NEEDS_REVIEW", "uncalibrated_score", sufficiency, band)
+        if band == "high":
+            return _decision("FINALIZE", "high_calibrated_confidence", sufficiency, band)
+        if band == "low":
+            return _decision("NEEDS_REVIEW", "low_calibrated_confidence", sufficiency, band)
 
         if requery_enabled and sufficiency.gaps and rounds_used < max_rounds:
             request = select_request(
@@ -60,19 +74,40 @@ class RequeryPolicy:
                 return InvestigationDecision(
                     kind="REQUERY",
                     reason=request.reason,
+                    confidence_band=band,
                     information_gap=request.information_gap,
                     action=request.action,
                     sufficiency=sufficiency,
                 )
         source = sufficiency.source_context
         destination = sufficiency.destination_context
+        if source == "contradictory" or destination == "contradictory":
+            return _decision("NEEDS_REVIEW", "contradictory_evidence", sufficiency, band)
         if source == "attempted_empty" or destination == "attempted_empty":
-            return _decision("NEEDS_REVIEW", "no_new_evidence", sufficiency)
+            return _decision("NEEDS_REVIEW", "no_new_evidence", sufficiency, band)
+        if source == "missing_endpoint" or destination == "missing_endpoint":
+            return _decision("NEEDS_REVIEW", "missing_endpoint", sufficiency, band)
         if source == "open" or destination == "open":
             reason = "requery_budget_exhausted" if requery_enabled else "context_not_retrieved"
-            return _decision("NEEDS_REVIEW", reason, sufficiency)
-        return _decision("FINALIZE", "borderline_context_resolved", sufficiency)
+            return _decision("NEEDS_REVIEW", reason, sufficiency, band)
+        return _decision("FINALIZE", "borderline_context_resolved", sufficiency, band)
 
 
-def _decision(kind: str, reason: str, sufficiency) -> InvestigationDecision:
-    return InvestigationDecision(kind=kind, reason=reason, sufficiency=sufficiency)
+def confidence_band(
+    prediction: PredictionResult, *, finalize_at: float, review_below: float
+) -> str:
+    """Classifier band. This function does not read evidence."""
+    if not prediction.is_calibrated or prediction.calibrated_confidence is None:
+        return "uncalibrated"
+    confidence = prediction.calibrated_confidence
+    if confidence >= finalize_at:
+        return "high"
+    if confidence < review_below:
+        return "low"
+    return "borderline"
+
+
+def _decision(kind: str, reason: str, sufficiency, band: str) -> InvestigationDecision:
+    return InvestigationDecision(
+        kind=kind, reason=reason, confidence_band=band, sufficiency=sufficiency
+    )

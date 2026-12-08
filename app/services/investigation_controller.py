@@ -14,10 +14,12 @@ from dataclasses import dataclass
 from app.agents.explanation.generator import ExplanationGenerator
 from app.agents.pattern_matching.matcher import PatternMatcher
 from app.agents.reasoning.policy import PolicyConfig, RequeryPolicy
+from app.agents.reasoning.sufficiency import evidence_matches_alert
 from app.core.constants import ABSOLUTE_MAX_REQUERY_ROUNDS
 from app.core.exceptions import (
     AlertValidationError,
     ExplanationError,
+    InvestigationStateError,
     ModelNotReadyError,
     PredictionInputError,
     RetrievalFailed,
@@ -28,10 +30,32 @@ from app.schemas.evidence import EvidenceRecord
 from app.schemas.experiment import ExperimentalCondition
 from app.schemas.explanation import ExplanationInput
 from app.schemas.investigation import HistoryEvent, InvestigationDecision, InvestigationRecord
+from app.schemas.prediction import PredictionResult
 from app.schemas.requery import RequeryRequest
 from app.services.verdict_service import restore_verdict, verdict_snapshot
 
 PERMITTED_ACTIONS = {"same_source_ip", "same_destination_ip"}
+
+# Legal edges of the investigation state machine. VERDICT_RECORDED is reachable
+# from every pre-verdict state so a failure can still be recorded.
+_TRANSITIONS: dict[str | None, frozenset[str]] = {
+    None: frozenset({"CREATED"}),
+    "CREATED": frozenset({"VALIDATED"}),
+    "VALIDATED": frozenset({"EVIDENCE_COLLECTED", "PREDICTED", "VERDICT_RECORDED"}),
+    "EVIDENCE_COLLECTED": frozenset(
+        {"EVIDENCE_COLLECTED", "PREDICTED", "ASSESSED", "VERDICT_RECORDED"}
+    ),
+    "PREDICTED": frozenset({"ASSESSED", "VERDICT_RECORDED"}),
+    "ASSESSED": frozenset({"ASSESSED", "REQUERYING", "VERDICT_RECORDED"}),
+    "REQUERYING": frozenset({"EVIDENCE_COLLECTED", "VERDICT_RECORDED"}),
+    "VERDICT_RECORDED": frozenset({"EXPLAINED", "COMPLETED"}),
+    "EXPLAINED": frozenset({"COMPLETED"}),
+    "COMPLETED": frozenset(),
+}
+
+
+def can_transition(previous: str | None, state: str) -> bool:
+    return state in _TRANSITIONS.get(previous, frozenset())
 
 
 @dataclass
@@ -108,11 +132,21 @@ class InvestigationController:
             retrieval_operations += 1
             try:
                 initial = self._retriever.initial(request.alert)
-                evidence.extend(initial.records)
+                source_ip, destination_ip = resolve_endpoints(request.alert, evidence)
+                accepted, contradictory_ids, duplicate_ids = admit_records(
+                    source_ip, destination_ip, request.alert.evidence_id, initial.records, evidence
+                )
+                evidence.extend(accepted)
                 self._transition(
                     history,
                     "EVIDENCE_COLLECTED",
-                    {"latency_ms": initial.latency_ms, "returned": initial.returned_count},
+                    {
+                        "latency_ms": initial.latency_ms,
+                        "returned": len(accepted),
+                        "retrieval_reason": _reason(accepted),
+                        "contradictory_ids": contradictory_ids,
+                        "duplicate_ids": duplicate_ids,
+                    },
                 )
             except RetrievalFailed as exc:
                 retrieval_failures += 1
@@ -139,15 +173,26 @@ class InvestigationController:
                 neighborhood = self._retriever.neighborhood(
                     request.alert, {item.evidence_id for item in evidence}
                 )
-                evidence.extend(neighborhood.records)
+                source_ip, destination_ip = resolve_endpoints(request.alert, evidence)
+                accepted, contradictory_ids, duplicate_ids = admit_records(
+                    source_ip,
+                    destination_ip,
+                    request.alert.evidence_id,
+                    neighborhood.records,
+                    evidence,
+                )
+                evidence.extend(accepted)
                 self._transition(
                     history,
                     "EVIDENCE_COLLECTED",
                     {
                         "oracle": True,
                         "latency_ms": neighborhood.latency_ms,
-                        "returned": neighborhood.returned_count,
+                        "returned": len(accepted),
                         "truncated": neighborhood.truncated,
+                        "retrieval_reason": "Oracle neighborhood retrieval without labels.",
+                        "contradictory_ids": contradictory_ids,
+                        "duplicate_ids": duplicate_ids,
                     },
                 )
             except RetrievalFailed as exc:
@@ -220,11 +265,20 @@ class InvestigationController:
             history=history,
         )
 
-    def _assess(self, request, evidence, prediction, history, operations, failures):
+    def _assess(
+        self,
+        request: ControllerRequest,
+        evidence: list[EvidenceRecord],
+        prediction: PredictionResult,
+        history: list[HistoryEvent],
+        operations: int,
+        failures: int,
+    ) -> tuple[InvestigationDecision, int, int, int, str | None, str | None]:
         rounds = 0
         attempted: list[str] = []
-        error_code = None
-        error_message = None
+        contradictory: set[str] = set()
+        error_code: str | None = None
+        error_message: str | None = None
         max_rounds = 0
         requery_enabled = False
         if request.condition == "investigation_bounded_requery":
@@ -240,6 +294,7 @@ class InvestigationController:
             availability = self._retriever.available_actions(
                 request.alert, {item.evidence_id for item in evidence}
             )
+            source_ip, destination_ip = resolve_endpoints(request.alert, evidence)
             decision = self._policy.decide(
                 prediction=prediction,
                 evidence=evidence,
@@ -248,33 +303,51 @@ class InvestigationController:
                 rounds_used=rounds,
                 max_rounds=max_rounds,
                 requery_enabled=requery_enabled,
+                source_ip=source_ip,
+                destination_ip=destination_ip,
+                contradictory=contradictory,
             )
             self._transition(
                 history,
                 "ASSESSED",
-                {"kind": decision.kind, "reason": decision.reason, "rounds": rounds},
+                {
+                    "kind": decision.kind,
+                    "reason": decision.reason,
+                    "confidence_band": decision.confidence_band,
+                    "rounds": rounds,
+                    "sufficiency": decision.sufficiency.model_dump(),
+                },
             )
-            if decision.kind != "REQUERY":
+            action = decision.action
+            if decision.kind != "REQUERY" or action is None:
                 break
-            if decision.action not in PERMITTED_ACTIONS:
+            if action not in PERMITTED_ACTIONS:
                 decision = _review("action_not_permitted")
                 break
-            if rounds >= max_rounds:
+            if rounds >= max_rounds or rounds >= ABSOLUTE_MAX_REQUERY_ROUNDS:
                 decision = _review("requery_budget_exhausted")
                 break
-            if decision.action in attempted:
+            if action in attempted:
                 decision = _review("duplicate_requery_request")
                 break
-            attempted.append(decision.action)
+            attempted.append(action)
             rounds += 1
             operations += 1
-            self._transition(history, "REQUERYING", {"action": decision.action, "round": rounds})
+            self._transition(
+                history,
+                "REQUERYING",
+                {
+                    "action": action,
+                    "round": rounds,
+                    "retrieval_reason": decision.reason,
+                },
+            )
             try:
                 result = self._retriever.additional(
                     request.alert,
                     RequeryRequest(
-                        action=decision.action,  # type: ignore[arg-type]
-                        information_gap=decision.information_gap or decision.action,
+                        action=action,  # type: ignore[arg-type]
+                        information_gap=decision.information_gap or action,
                         reason=decision.reason,
                         max_records=self._policy_config.max_records,
                     ),
@@ -293,20 +366,23 @@ class InvestigationController:
                 error_message = result.error
                 decision = _review("retrieval_failure")
                 break
-            fresh = [
-                item
-                for item in result.records
-                if item.evidence_id not in {row.evidence_id for row in evidence}
-            ]
-            evidence.extend(fresh)
+            accepted, contradictory_ids, duplicate_ids = admit_records(
+                source_ip, destination_ip, request.alert.evidence_id, result.records, evidence
+            )
+            if contradictory_ids and not accepted:
+                contradictory.add(action)
+            evidence.extend(accepted)
             self._transition(
                 history,
                 "EVIDENCE_COLLECTED",
                 {
-                    "action": decision.action,
-                    "returned": len(fresh),
+                    "action": action,
+                    "retrieval_reason": decision.reason,
+                    "returned": len(accepted),
                     "latency_ms": result.latency_ms,
                     "truncated": result.truncated,
+                    "contradictory_ids": contradictory_ids,
+                    "duplicate_ids": duplicate_ids,
                 },
             )
         return decision, rounds, operations, failures, error_code, error_message
@@ -444,7 +520,62 @@ class InvestigationController:
         reject_forbidden_feature_keys(dict(alert.features))
 
     def _transition(self, history: list[HistoryEvent], state: str, detail: dict) -> None:
+        previous = history[-1].state if history else None
+        if not can_transition(previous, state):
+            raise InvestigationStateError(
+                f"Investigation cannot move from {previous or 'start'} to {state}."
+            )
         history.append(HistoryEvent(state=state, at=utcnow(), detail=detail))
+
+
+def resolve_endpoints(
+    alert: AlertContext, evidence: list[EvidenceRecord]
+) -> tuple[str | None, str | None]:
+    """Endpoint used for sufficiency: the alert, then the retrieved alert flow."""
+    source = alert.source_ip
+    destination = alert.destination_ip
+    for item in evidence:
+        if item.evidence_id != alert.evidence_id and item.relationship != "alert_flow":
+            continue
+        if source is None:
+            source = item.source_ip
+        if destination is None:
+            destination = item.destination_ip
+    return source, destination
+
+
+def admit_records(
+    source_ip: str | None,
+    destination_ip: str | None,
+    alert_evidence_id: str | None,
+    records: list[EvidenceRecord],
+    existing: list[EvidenceRecord],
+) -> tuple[list[EvidenceRecord], list[str], list[str]]:
+    """Keep records that are new and that satisfy the relationship they claim.
+
+    Returns accepted records, contradictory ids, and duplicate ids. Contradictory
+    and duplicate ids are not added to the investigation evidence.
+    """
+    seen = {item.evidence_id for item in existing}
+    accepted: list[EvidenceRecord] = []
+    contradictory: list[str] = []
+    duplicates: list[str] = []
+    for record in records:
+        if record.evidence_id in seen:
+            duplicates.append(record.evidence_id)
+            continue
+        if not evidence_matches_alert(source_ip, destination_ip, alert_evidence_id, record):
+            contradictory.append(record.evidence_id)
+            continue
+        seen.add(record.evidence_id)
+        accepted.append(record)
+    return accepted, contradictory, duplicates
+
+
+def _reason(records: list[EvidenceRecord]) -> str | None:
+    if not records:
+        return None
+    return records[0].retrieval_reason
 
 
 def _actions(evidence: list[EvidenceRecord]) -> list[str]:
