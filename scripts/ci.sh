@@ -23,9 +23,20 @@ export VERITY_CORS_ORIGINS=
 export VERITY_AUTO_CREATE_TABLES=false
 export VERITY_HOST=127.0.0.1
 
+run_install() {
+  echo "== pip install -e .[dev] =="
+  python -m pip install --upgrade pip
+  python -m pip install -e ".[dev]"
+}
+
 run_pytest() {
   echo "== pytest =="
-  python -m pytest
+  python -m pytest --tb=short
+}
+
+run_api() {
+  echo "== API and integration tests =="
+  python -m pytest --tb=short tests/api tests/integration
 }
 
 run_ruff() {
@@ -87,18 +98,42 @@ if not present and found:
 PY
 }
 
+_assert_revision() {
+  local revision="$1"
+  local present="$2"
+  local current
+  current="$(python -m alembic current 2>/dev/null || true)"
+  if [[ "$present" == yes ]]; then
+    if [[ "$current" != *"$revision"* ]]; then
+      echo "database revision is not ${revision}: ${current:-empty}" >&2
+      exit 1
+    fi
+  elif [[ "$current" == *"$revision"* ]]; then
+    echo "revision ${revision} remained after downgrade: ${current}" >&2
+    exit 1
+  fi
+}
+
 run_migrations() {
   echo "== alembic upgrade, downgrade, upgrade on a clean database =="
-  local work
+  local work head_rev
   work="$(mktemp -d)"
   _prepare_work "$work"
   export VERITY_DATABASE_URL="sqlite:///${work}/migrate.db"
+  head_rev="$(python -m alembic heads | awk 'NR==1 {print $1}')"
+  if [[ -z "$head_rev" ]]; then
+    echo "alembic heads produced no revision" >&2
+    exit 1
+  fi
   python -m alembic upgrade head
   _assert_tables yes
+  _assert_revision "$head_rev" yes
   python -m alembic downgrade base
   _assert_tables no
+  _assert_revision "$head_rev" no
   python -m alembic upgrade head
   _assert_tables yes
+  _assert_revision "$head_rev" yes
   rm -rf "$work"
 }
 
@@ -177,14 +212,18 @@ PY
 
 target="${1:-all}"
 case "$target" in
+  install) run_install ;;
   pytest) run_pytest ;;
+  api) run_api ;;
   ruff) run_ruff ;;
   format) run_format ;;
   mypy) run_mypy ;;
   migrations) run_migrations ;;
   startup) run_startup ;;
   all)
+    run_install
     run_pytest
+    run_api
     run_ruff
     run_format
     run_mypy
@@ -192,7 +231,7 @@ case "$target" in
     run_startup
     ;;
   *)
-    echo "usage: scripts/ci.sh [all|pytest|ruff|format|mypy|migrations|startup]" >&2
+    echo "usage: scripts/ci.sh [all|install|pytest|api|ruff|format|mypy|migrations|startup]" >&2
     exit 2
     ;;
 esac
