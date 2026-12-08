@@ -15,7 +15,7 @@ Two public CSV packages exist:
 | GeneratedLabelledFlows | Flow ID, Source IP, Source Port, Destination IP, Destination Port, Protocol, Timestamp, then CICFlowMeter statistics, Label | Training and relational retrieval |
 | MachineLearningCSV | Statistics and Label, typically starting at Destination Port | Training only. Retrieval is disabled and the split is marked not session-aware |
 
-Column names are stripped, lowercased, and turned into snake case. `Flow Bytes/s` becomes `flow_bytes_s`. A second `Fwd Header Length` column, the known CICFlowMeter duplicate, is dropped and recorded. `CWR Flag Count` is accepted as an alias of the published `CWE Flag Count` spelling.
+Column names are stripped, lowercased, and turned into snake case before pandas renames a duplicate header. `Flow Bytes/s` becomes `flow_bytes_s`. A repeated header keeps the first column and drops the later copies. The known second `Fwd Header Length` (`Fwd Header Length.1`) is dropped and recorded. `CWR Flag Count` is accepted as an alias of the published `CWE Flag Count` spelling; if both spellings are present, the first one is kept.
 
 ## Label
 
@@ -27,11 +27,13 @@ The task label is binary.
 
 Published attack names that are recognized, after case and dash normalization, include FTP-Patator, SSH-Patator, DoS Hulk, DoS GoldenEye, DoS slowloris, DoS Slowhttptest, Heartbleed, Web Attack (Brute Force, XSS, SQL injection), Infiltration, Bot, PortScan, and DDoS. Other non-benign strings are still mapped to `MALICIOUS` and listed as unrecognized so a bad file is visible.
 
-Blank labels are dropped. Infinite feature values are replaced with missing values and counted. Exact duplicate rows on the identity, features, and binary label are dropped, keeping the first. Rows whose features are all missing are dropped. Median imputation happens later, inside the training pipeline, fit on the training split only.
+Blank labels are dropped. A row whose field count does not match the header is skipped and counted. It is not repaired, and it is not given a guessed label. Infinite feature values, including the text `inf`, are replaced with missing values and counted. A feature cell that is not numeric is coerced to missing and counted. Exact duplicate rows on the identity, features, and binary label are dropped, keeping the first. Rows whose features are all missing are dropped. An empty file, or a header with no data rows, is rejected. Median imputation happens later, inside the training pipeline, fit on the training split only.
 
 ## Features
 
-Model features are the known numeric CICFlowMeter fields that are present and that vary in the training split. Excluded from the matrix:
+Unexpected columns are named in the dataset metadata and then dropped. They are not model features and they are not evidence fields.
+
+Model features are the known numeric CICFlowMeter fields that are present and that vary in the training split, in the order of that known list. Excluded from the matrix:
 
 - flow id, source IP, destination IP, source port, timestamp
 - the label and the original label

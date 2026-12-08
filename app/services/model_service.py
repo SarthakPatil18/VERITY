@@ -81,7 +81,11 @@ class ModelService:
         dataset = self._datasets.get(row.dataset_id)
         if dataset is None:
             raise NotFoundError(f"Dataset {row.dataset_id} was not found.")
-        artifact = load_artifact(_path(row.artifact_path), self._settings.artifact_dir)
+        artifact = load_artifact(
+            _path(row.artifact_path),
+            self._settings.artifact_dir,
+            expected_sha256=row.artifact_sha256,
+        )
         frame, _metadata = self._cache.load(
             dataset.id,
             _path(dataset.artifact_path),
@@ -136,7 +140,11 @@ class ModelService:
 
     def load_predictor(self, model_id: str) -> tuple[ModelTable, PredictionService]:
         row = self._require(model_id)
-        artifact = load_artifact(_path(row.artifact_path), self._settings.artifact_dir)
+        artifact = load_artifact(
+            _path(row.artifact_path),
+            self._settings.artifact_dir,
+            expected_sha256=row.artifact_sha256,
+        )
         artifact["metadata"]["version"] = row.version
         return row, PredictionService(artifact)
 

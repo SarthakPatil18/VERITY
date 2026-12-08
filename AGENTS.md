@@ -75,13 +75,15 @@ The MachineLearningCSV distribution has no IP columns. Ingestion still trains a 
 
 ## Model
 
-The baseline is class-weighted logistic regression on numeric flow features. Identifiers (flow id, source IP, destination IP, source port, timestamp) and the label are not features. Destination port and protocol are features; destination port can proxy for services used by particular CICIDS2017 attacks, and that limitation is stored on the model.
+The baseline is class-weighted logistic regression on numeric flow features. Identifiers (flow id, source IP, destination IP, source port, timestamp) and the label are not features, and training refuses a feature list that contains them. Destination port and protocol are features; destination port can proxy for services used by particular CICIDS2017 attacks, and that limitation is stored on the model.
 
-Constant columns are dropped using the training split only. Median imputation and scaling are inside the saved sklearn pipeline and are fit on training rows only. Platt scaling (`sigmoid`, the default) or isotonic regression is fit on validation decision scores. Test rows are scored after the model is frozen. There is no hyperparameter search.
+Feature order is the known CICFlowMeter list, then any other allowed name in the order the caller passed it. Constant columns are dropped using the training split only. Median imputation and scaling are inside the saved sklearn pipeline and are fit on training rows only. The scaler records how many rows it saw, and that count is checked against the training split. Platt scaling (`sigmoid`, the default) or isotonic regression is fit on validation decision scores, with the same seed, and the calibrator records how many validation rows it saw. Test rows are scored after the model is frozen. There is no hyperparameter search. Class imbalance is handled with `class_weight="balanced"`, not by resampling, and the training class counts are stored.
 
-`raw_scores` are the base estimator's `predict_proba`. `calibrated_confidence` is set only when a calibrator exists and is the calibrated probability of the predicted class. Both Brier scores are reported, and the uncalibrated one is labeled as such.
+`raw_scores` are the base estimator's `predict_proba`. `calibrated_confidence` is set only when a calibrator exists and is the calibrated probability of the predicted class. A non-finite alert feature is treated as missing and imputed. An unknown key on the alert is ignored. A missing required feature is an error.
 
-A missing or unreadable artifact raises `model_not_ready` with an actionable message.
+Evaluation reports accuracy, macro precision, macro recall, macro F1, per-class precision, recall, F1, and support, the confusion matrix, the false-positive rate, both Brier scores, reliability bins, and an expected calibration error. Those numbers describe the split that was scored. A synthetic fixture is not a CICIDS2017 result.
+
+A saved model is a joblib file. Loading it checks the schema version, the feature list, the feature order, the calibrator type, and, when the caller has the stored digest, the file hash. A missing, unreadable, or mismatched artifact raises `model_not_ready` with an actionable message.
 
 ## Explanation and fidelity
 

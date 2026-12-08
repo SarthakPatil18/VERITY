@@ -31,11 +31,14 @@ def prepare_cicids2017(
     max_bytes: int,
 ) -> PreparedDataset:
     files = discover_csv_files(path)
-    raw, dropped_columns = load_csv_files(files, max_bytes)
+    raw, dropped_columns, corrupt_rows = load_csv_files(files, max_bytes)
     schema = validate_columns(raw)
+    if schema["unknown_columns"]:
+        raw = raw.drop(columns=list(schema["unknown_columns"]))
     feature_names = list(schema["numeric_features"])
     missing = missing_value_report(raw, feature_names)
     cleaned, clean_stats = clean_frame(raw, feature_names)
+    clean_stats["corrupt_rows_skipped"] = corrupt_rows
     split_frame, split_info = assign_dataset_splits(
         cleaned,
         seed=seed,
@@ -59,6 +62,15 @@ def prepare_cicids2017(
             "Labels outside the published CICIDS2017 names were mapped to MALICIOUS and kept: "
             + ", ".join(clean_stats["unrecognized_labels"])
             + "."
+        )
+    if corrupt_rows:
+        warnings.append(
+            f"Skipped {corrupt_rows} CSV rows whose field count did not match the header."
+        )
+    if clean_stats["non_numeric_values_coerced"]:
+        warnings.append(
+            "Non-numeric feature cells were coerced to missing values and counted. "
+            "They are imputed later from the training split only."
         )
     malicious = int(clean_stats["class_counts"].get("MALICIOUS", 0))
     benign = int(clean_stats["class_counts"].get("BENIGN", 0))
@@ -95,6 +107,9 @@ def prepare_cicids2017(
             "Timestamps in the public CSV are minute-scale capture-clock values and are not treated as verified UTC.",
             "The binary target maps every label other than BENIGN to MALICIOUS. The original label is kept for audit and is not a model feature.",
             "Identifier columns (flow id, IPs, source port, timestamp) are excluded from the model matrix.",
+            "Unexpected columns are recorded and dropped. They are not model features.",
+            "Rows whose field count does not match the header are skipped and counted, not repaired.",
+            "Non-numeric feature cells become missing values and are counted.",
             "Median imputation and scaling are fit later, on the training split only.",
         ],
         "positive_class": "MALICIOUS",

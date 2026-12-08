@@ -191,9 +191,18 @@ METRIC_DEFINITIONS = {
     "malicious_recall": "Recall with MALICIOUS as the positive class.",
     "false_positive_rate": "False MALICIOUS predictions divided by the number of BENIGN cases.",
     "brier_score_calibrated": "Mean squared error of calibrated P(MALICIOUS). Lower is better.",
+    "per_class": (
+        "Precision, recall, F1, and support for BENIGN and for MALICIOUS. "
+        "Macro averages are the unweighted mean of the two classes."
+    ),
     "brier_score_uncalibrated": (
         "Mean squared error of the base classifier's predict_proba for MALICIOUS. "
         "This is not a calibrated probability."
+    ),
+    "expected_calibration_error": (
+        "Count-weighted mean absolute gap between bin confidence and the observed "
+        "MALICIOUS fraction. Bins are equal-width on [0, 1]. Empty bins are omitted. "
+        "This is a diagnostic, not a published CICIDS2017 result."
     ),
     "referral_rate": "Fraction of investigations whose verdict is NEEDS_REVIEW.",
     "strict_accuracy": (

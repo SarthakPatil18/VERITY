@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Literal
 
@@ -10,6 +11,7 @@ import pandas as pd
 
 from app.core.constants import BENIGN_LABEL, MALICIOUS_LABEL
 from app.core.exceptions import PredictionInputError
+from app.data.columns import is_blocked_model_feature
 from app.schemas.prediction import PredictionResult
 
 
@@ -66,6 +68,19 @@ class PredictionService:
 
 
 def align_features(features: Mapping[str, float | None], names: list[str]) -> pd.DataFrame:
+    """Build one row in the model's feature order.
+
+    Keys that are not in `names` are ignored, including labels and IP addresses.
+    A missing required feature is an error. A missing value, and a non-finite
+    value, become NaN so the training imputer can fill them.
+    """
+    blocked = [name for name in names if is_blocked_model_feature(name)]
+    if blocked:
+        raise PredictionInputError(
+            "The model requires identifier or label columns, which are not features: "
+            + ", ".join(blocked)
+            + "."
+        )
     missing = [name for name in names if name not in features]
     if missing:
         raise PredictionInputError(
@@ -80,9 +95,10 @@ def align_features(features: Mapping[str, float | None], names: list[str]) -> pd
             values[name] = np.nan
             continue
         try:
-            values[name] = float(raw)
+            number = float(raw)
         except (TypeError, ValueError) as exc:
             raise PredictionInputError(f"Feature '{name}' is not numeric.") from exc
+        values[name] = number if math.isfinite(number) else np.nan
     return pd.DataFrame([values], columns=names)
 
 

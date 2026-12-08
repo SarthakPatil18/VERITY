@@ -16,8 +16,14 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
-from app.core.constants import ARTIFACT_SCHEMA_VERSION, BENIGN_LABEL, MALICIOUS_LABEL
+from app.core.constants import (
+    ARTIFACT_SCHEMA_VERSION,
+    BENIGN_LABEL,
+    KNOWN_NUMERIC_FEATURES,
+    MALICIOUS_LABEL,
+)
 from app.core.exceptions import CalibrationError, DatasetValidationError
+from app.data.columns import is_blocked_model_feature
 from app.evaluation.calibration import calibration_report
 from app.evaluation.classification import classification_report
 from app.models.calibration.calibrator import ProbabilityCalibrator
@@ -43,15 +49,13 @@ def train_baseline(
     calibration: str = "sigmoid",
     model_name: str = "logistic_baseline",
 ) -> TrainedBaseline:
-    required = {"split", "label_binary", *candidate_features}
+    ordered = _ordered_features(candidate_features)
+    required = {"split", "label_binary", *ordered}
     missing = required - set(frame.columns)
     if missing:
         raise DatasetValidationError(
             "Prepared frame is missing columns: " + ", ".join(sorted(missing))
         )
-    forbidden = {"label_binary", "label_original", "label"} & set(candidate_features)
-    if forbidden:
-        raise DatasetValidationError("Refusing to train with label columns in the feature list.")
 
     train = frame.loc[frame["split"] == "train"]
     validation = frame.loc[frame["split"] == "validation"]
@@ -59,7 +63,7 @@ def train_baseline(
     if train.empty or validation.empty or test.empty:
         raise DatasetValidationError("Train, validation, and test splits must all be non-empty.")
 
-    kept, dropped_constant = _informative_features(train, candidate_features)
+    kept, dropped_constant = _informative_features(train, ordered)
     y_train = _binary(train["label_binary"])
     y_validation = _binary(validation["label_binary"])
     y_test = _binary(test["label_binary"])
@@ -86,8 +90,11 @@ def train_baseline(
         ]
     )
     pipeline.fit(train[kept], y_train)
+    _assert_fit_on_train(pipeline, len(train))
     validation_scores = pipeline.decision_function(validation[kept])
-    calibrator = ProbabilityCalibrator(calibration).fit(validation_scores, y_validation)
+    calibrator = ProbabilityCalibrator(calibration, seed=seed).fit(validation_scores, y_validation)
+    if calibrator.n_rows_ != len(validation):
+        raise CalibrationError("The calibrator was not fit on the validation split alone.")
 
     test_raw = pipeline.predict_proba(test[kept])
     test_scores = pipeline.decision_function(test[kept])
@@ -125,7 +132,17 @@ def train_baseline(
         "dataset_id": dataset_id,
         "dataset_version": dataset_version,
         "feature_names": kept,
+        "feature_order": "known_cicflowmeter_then_caller",
         "dropped_constant_features": dropped_constant,
+        "preprocessing_fit_split": "train",
+        "calibration_fit_split": "validation",
+        "evaluation_split": "test",
+        "preprocessing_rows": int(len(train)),
+        "calibration_rows": int(calibrator.n_rows_),
+        "train_class_counts": {
+            BENIGN_LABEL: int((y_train == 0).sum()),
+            MALICIOUS_LABEL: int((y_train == 1).sum()),
+        },
         "feature_medians": medians,
         "coefficients": coefficients,
         "class_labels": {"0": BENIGN_LABEL, "1": MALICIOUS_LABEL},
@@ -152,6 +169,32 @@ def _imputer_kwargs() -> dict:
     if "keep_empty_features" in inspect.signature(SimpleImputer).parameters:
         kwargs["keep_empty_features"] = True
     return kwargs
+
+
+def _ordered_features(candidates: list[str]) -> list[str]:
+    blocked = sorted(name for name in candidates if is_blocked_model_feature(name))
+    if blocked:
+        raise DatasetValidationError(
+            "Refusing to train with identifier or label columns in the feature list: "
+            + ", ".join(blocked)
+            + "."
+        )
+    known = [name for name in KNOWN_NUMERIC_FEATURES if name in set(candidates)]
+    extra = [name for name in candidates if name not in set(known)]
+    return known + extra
+
+
+def _assert_fit_on_train(pipeline: Pipeline, n_train: int) -> None:
+    """The scaler records how many rows it saw. The imputer in this sklearn does not."""
+    scaler_rows = int(pipeline.named_steps["scaler"].n_samples_seen_)
+    if scaler_rows != n_train:
+        raise DatasetValidationError("Preprocessing was not fit on the training split alone.")
+    imputer = pipeline.named_steps["imputer"]
+    model = pipeline.named_steps["model"]
+    if len(imputer.statistics_) != model.n_features_in_:
+        raise DatasetValidationError("The imputer and the classifier do not share a feature axis.")
+    if model.class_weight != "balanced":
+        raise DatasetValidationError("The logistic baseline must use class_weight='balanced'.")
 
 
 def _informative_features(

@@ -42,7 +42,7 @@ def validate_columns(frame: pd.DataFrame) -> dict:
             "The MachineLearningCSV distribution omits these fields; use GeneratedLabelledFlows for retrieval experiments."
         )
     if unknown:
-        warnings.append("Ignored unknown columns: " + ", ".join(unknown) + ".")
+        warnings.append("Dropped unexpected columns: " + ", ".join(unknown) + ".")
     return {
         "numeric_features": numeric,
         "identity_columns": identity,

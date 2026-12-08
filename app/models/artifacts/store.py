@@ -11,6 +11,8 @@ import joblib
 from app.core.constants import ARTIFACT_SCHEMA_VERSION
 from app.core.exceptions import ModelNotReadyError
 from app.core.security import assert_under_root
+from app.data.columns import is_blocked_model_feature
+from app.models.calibration.calibrator import ProbabilityCalibrator
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +23,7 @@ def save_artifact(path: Path, payload: dict) -> str:
     return _sha256(path)
 
 
-def load_artifact(path: Path, artifact_root: Path) -> dict:
+def load_artifact(path: Path, artifact_root: Path, *, expected_sha256: str | None = None) -> dict:
     try:
         resolved = assert_under_root(artifact_root, path)
     except Exception as exc:
@@ -31,6 +33,12 @@ def load_artifact(path: Path, artifact_root: Path) -> dict:
     if not resolved.is_file():
         raise ModelNotReadyError(
             "No trained model artifact was found. Train a baseline before requesting a prediction."
+        )
+    digest = _sha256(resolved)
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ModelNotReadyError(
+            "The model artifact hash does not match the digest stored for this model. "
+            "Train the baseline again."
         )
     try:
         payload = joblib.load(resolved)
@@ -46,8 +54,25 @@ def load_artifact(path: Path, artifact_root: Path) -> dict:
         raise ModelNotReadyError(
             f"Unsupported model artifact schema {version}. Expected {ARTIFACT_SCHEMA_VERSION}."
         )
-    if "feature_names" not in payload["metadata"]:
-        raise ModelNotReadyError("The model artifact does not list its feature names.")
+    names = payload["metadata"].get("feature_names")
+    if not isinstance(names, list) or not names or not all(isinstance(item, str) for item in names):
+        raise ModelNotReadyError("The model artifact feature list is empty or malformed.")
+    blocked = [item for item in names if is_blocked_model_feature(item)]
+    if blocked:
+        raise ModelNotReadyError(
+            "The model artifact lists identifier or label columns as features: "
+            + ", ".join(blocked)
+            + "."
+        )
+    pipeline = payload["pipeline"]
+    fitted = getattr(pipeline, "feature_names_in_", None)
+    if fitted is not None and list(fitted) != list(names):
+        raise ModelNotReadyError(
+            "The model artifact feature order does not match the saved pipeline."
+        )
+    calibrator = payload.get("calibrator")
+    if not isinstance(calibrator, ProbabilityCalibrator):
+        raise ModelNotReadyError("The model artifact does not contain a fitted calibrator.")
     return payload
 
 

@@ -110,9 +110,11 @@ def _assign_groups(
         raise DatasetValidationError("Some rows were not assigned to a split.")
     frame = frame.copy()
     frame["split"] = assigned
-    overlap = set(frame.loc[frame["split"] == "train", "group_id"]) & set(
-        frame.loc[frame["split"] == "test", "group_id"]
-    )
-    if overlap:
-        raise DatasetValidationError("A group was assigned to both train and test.")
+    groups = {
+        name: set(frame.loc[frame["split"] == name, "group_id"])
+        for name in ("train", "validation", "test")
+    }
+    for left, right in (("train", "validation"), ("train", "test"), ("validation", "test")):
+        if groups[left] & groups[right]:
+            raise DatasetValidationError(f"A group was assigned to both {left} and {right}.")
     return frame

@@ -32,7 +32,7 @@ Thresholds default to finalize at 0.85 and review below 0.55. Exactly 0.55 is bo
 Classification, on finalized verdicts only (positive class `MALICIOUS`):
 
 - accuracy, macro precision, macro recall, macro F1
-- per-class recall
+- per-class precision, recall, F1, and support
 - malicious precision and recall
 - false-positive rate = false `MALICIOUS` verdicts / `BENIGN` support
 - confusion matrix with labels `[BENIGN, MALICIOUS]`
@@ -44,6 +44,9 @@ Calibration, where a calibrated P(`MALICIOUS`) exists:
 - Brier score of the calibrated probability
 - Brier score of the base `predict_proba`, labeled uncalibrated
 - reliability bins
+- expected calibration error: the count-weighted mean absolute gap inside those bins
+
+The expected calibration error is a diagnostic of the scored split. It is not, by itself, a CICIDS2017 finding.
 
 Investigation efficiency:
 

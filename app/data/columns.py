@@ -9,6 +9,8 @@ from datetime import datetime
 from app.core.constants import (
     COLUMN_ALIASES,
     DROPPED_DUPLICATE_COLUMNS,
+    FORBIDDEN_FEATURE_KEYS,
+    IDENTIFIER_COLUMNS,
     KNOWN_ATTACK_LABELS,
     TIMESTAMP_FORMATS,
 )
@@ -41,10 +43,24 @@ def dedupe_column_names(names: list[str]) -> tuple[list[str], list[str]]:
     return output, dropped
 
 
+def is_blocked_model_feature(name: str) -> bool:
+    """True when a column is a label or a flow identifier and must not be a feature."""
+    target = COLUMN_ALIASES.get(name, name)
+    blocked = FORBIDDEN_FEATURE_KEYS | IDENTIFIER_COLUMNS
+    return name in blocked or target in blocked
+
+
 def normalize_label(value: object) -> tuple[str, str, bool]:
     """Return binary label, original text, and whether the name is unrecognized."""
-    original = "" if value is None else str(value).strip()
-    normalized = original.replace("\u2013", "-").replace("\u2014", "-").replace("\ufffd", "-")
+    original = "" if value is None else str(value).replace("\ufeff", "").strip()
+    normalized = (
+        original.replace("\u00a0", " ")
+        .replace("\u200b", "")
+        .replace("\ufeff", "")
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\ufffd", "-")
+    )
     normalized = re.sub(r"\s+", " ", normalized).strip().lower()
     if normalized == "benign":
         return "BENIGN", original, False

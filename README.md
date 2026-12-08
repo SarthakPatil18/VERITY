@@ -117,7 +117,7 @@ The first dataset is CICIDS2017 (Sharafaldin, Lashkari, and Ghorbani, ICISSP 201
 python scripts/inspect_dataset.py --csv data/cicids2017
 ```
 
-Labels, leakage controls, and timestamp limits are in [docs/dataset.md](docs/dataset.md). LANL is a later dataset and is not required for this backend.
+Labels, leakage controls, duplicate headers, corrupt rows, and timestamp limits are in [docs/dataset.md](docs/dataset.md). The small CSV used by the tests is not a CICIDS2017 result. LANL is a later dataset and is not required for this backend.
 
 ## Train
 

@@ -16,18 +16,22 @@ from app.data.columns import make_evidence_id, normalize_label, parse_timestamp
 def clean_frame(frame: pd.DataFrame, feature_names: list[str]) -> tuple[pd.DataFrame, dict]:
     work = frame.copy()
     inf_replaced = 0
+    non_numeric = 0
     for column in feature_names:
-        numeric = pd.to_numeric(work[column], errors="coerce")
+        original = work[column]
+        numeric = pd.to_numeric(original, errors="coerce")
+        invalid = original.notna() & numeric.isna()
+        non_numeric += int(invalid.sum())
         values = numeric.to_numpy(dtype=float)
         inf_mask = ~np.isfinite(values) & ~np.isnan(values)
         inf_replaced += int(inf_mask.sum())
-        numeric = numeric.mask(inf_mask, np.nan)
-        work[column] = numeric
+        work[column] = numeric.mask(inf_mask, np.nan)
 
     label_text = work["label"].astype("string").str.strip()
     missing_label = (
         label_text.isna() | label_text.eq("") | label_text.str.lower().isin(["nan", "<na>"])
     )
+    blank_rows = int((missing_label & work[feature_names].isna().all(axis=1)).sum())
     dropped_missing_label = int(missing_label.sum())
     work = work.loc[~missing_label].copy()
 
@@ -80,9 +84,11 @@ def clean_frame(frame: pd.DataFrame, feature_names: list[str]) -> tuple[pd.DataF
     work = work.drop(columns=["label"])
     stats = {
         "dropped_missing_label": dropped_missing_label,
+        "blank_rows": blank_rows,
         "dropped_empty_feature_rows": dropped_empty,
         "dropped_duplicates": dropped_duplicates,
         "infinite_values_replaced": inf_replaced,
+        "non_numeric_values_coerced": non_numeric,
         "unrecognized_labels": unrecognized,
         "clean_rows": int(len(work)),
         "class_counts": work["label_binary"].value_counts().to_dict(),

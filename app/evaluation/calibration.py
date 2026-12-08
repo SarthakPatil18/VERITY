@@ -14,18 +14,41 @@ def calibration_report(
     n_bins: int = 10,
 ) -> dict:
     y_true = np.asarray(y_true).astype(int)
-    calibrated = np.clip(np.asarray(calibrated_malicious, dtype=float), 0.0, 1.0)
-    uncalibrated = np.clip(np.asarray(uncalibrated_malicious, dtype=float), 0.0, 1.0)
+    calibrated = np.asarray(calibrated_malicious, dtype=float).reshape(-1)
+    uncalibrated = np.asarray(uncalibrated_malicious, dtype=float).reshape(-1)
+    if y_true.size == 0 or calibrated.size == 0 or uncalibrated.size == 0:
+        raise ValueError("Calibration metrics require at least one case.")
+    if not (y_true.shape[0] == calibrated.shape[0] == uncalibrated.shape[0]):
+        raise ValueError("Calibration labels and probabilities have different lengths.")
+    calibrated = np.clip(calibrated, 0.0, 1.0)
+    uncalibrated = np.clip(uncalibrated, 0.0, 1.0)
+    bins = reliability_bins(y_true, calibrated, n_bins)
     return {
         "method": method,
         "brier_score_calibrated": float(brier_score_loss(y_true, calibrated)),
         "brier_score_uncalibrated": float(brier_score_loss(y_true, uncalibrated)),
-        "reliability_bins": reliability_bins(y_true, calibrated, n_bins),
+        "expected_calibration_error": expected_calibration_error(y_true, calibrated, n_bins),
+        "reliability_bins": bins,
         "note": (
             "brier_score_uncalibrated uses the base classifier predict_proba. "
-            "It is not a calibrated probability. The primary score is brier_score_calibrated."
+            "It is not a calibrated probability. The primary score is brier_score_calibrated. "
+            "expected_calibration_error is the count-weighted mean absolute gap between "
+            "bin confidence and the positive fraction, on equal-width bins of [0, 1]."
         ),
     }
+
+
+def expected_calibration_error(
+    y_true: np.ndarray, probabilities: np.ndarray, n_bins: int = 10
+) -> float:
+    """Count-weighted absolute gap between bin confidence and observed frequency."""
+    total = int(np.asarray(y_true).shape[0])
+    if total == 0:
+        raise ValueError("Calibration metrics require at least one case.")
+    gap = 0.0
+    for row in reliability_bins(y_true, probabilities, n_bins):
+        gap += (row["count"] / total) * abs(row["mean_predicted"] - row["fraction_positive"])
+    return float(gap)
 
 
 def reliability_bins(y_true: np.ndarray, probabilities: np.ndarray, n_bins: int = 10) -> list[dict]:
