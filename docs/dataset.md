@@ -1,0 +1,74 @@
+# CICIDS2017
+
+## Source
+
+Canadian Institute for Cybersecurity, University of New Brunswick.
+
+Sharafaldin, I., Lashkari, A. H., and Ghorbani, A. A. “Toward Generating a New Intrusion Detection Dataset and Intrusion Traffic Characterization.” ICISSP, 2018.
+
+The capture window described by the publishers is Monday 3 July 2017 through Friday 7 July 2017. Monday is benign. Later days add attack tools. VERITY does not redistribute the files.
+
+Two public CSV packages exist:
+
+| Package | Identity columns | Use in VERITY |
+| --- | --- | --- |
+| GeneratedLabelledFlows | Flow ID, Source IP, Source Port, Destination IP, Destination Port, Protocol, Timestamp, then CICFlowMeter statistics, Label | Training and relational retrieval |
+| MachineLearningCSV | Statistics and Label, typically starting at Destination Port | Training only. Retrieval is disabled and the split is marked not session-aware |
+
+Column names are stripped, lowercased, and turned into snake case. `Flow Bytes/s` becomes `flow_bytes_s`. A second `Fwd Header Length` column, the known CICFlowMeter duplicate, is dropped and recorded. `CWR Flag Count` is accepted as an alias of the published `CWE Flag Count` spelling.
+
+## Label
+
+The task label is binary.
+
+- Normalized text `benign` becomes `BENIGN`.
+- Every other non-empty label becomes `MALICIOUS`.
+- The original string is kept for audit and is not a model input.
+
+Published attack names that are recognized, after case and dash normalization, include FTP-Patator, SSH-Patator, DoS Hulk, DoS GoldenEye, DoS slowloris, DoS Slowhttptest, Heartbleed, Web Attack (Brute Force, XSS, SQL injection), Infiltration, Bot, PortScan, and DDoS. Other non-benign strings are still mapped to `MALICIOUS` and listed as unrecognized so a bad file is visible.
+
+Blank labels are dropped. Infinite feature values are replaced with missing values and counted. Exact duplicate rows on the identity, features, and binary label are dropped, keeping the first. Rows whose features are all missing are dropped. Median imputation happens later, inside the training pipeline, fit on the training split only.
+
+## Features
+
+Model features are the known numeric CICFlowMeter fields that are present and that vary in the training split. Excluded from the matrix:
+
+- flow id, source IP, destination IP, source port, timestamp
+- the label and the original label
+
+Destination port and protocol stay. Destination port can stand in for a service that a particular attack script uses in this dataset. That is a shortcut, and it is listed on the model limitations. It is not the same as putting the label column into the matrix.
+
+## Splits
+
+Default fractions are 0.70 train, 0.15 validation, 0.15 test. The seed is stored.
+
+When at least half of the rows have a source IP, the split key is the source IP. Every flow from that IP goes to one split. Groups are stratified by whether the group contains any malicious flow. Each class needs at least three groups so train, validation, and test can each receive one.
+
+This blocks a host from appearing on both sides of the fit. It does not block a destination host from appearing in more than one split. CICIDS2017 also concentrates attack tools on a few source addresses, so an entire tool can fall into one split. Both limits are written into dataset metadata.
+
+Without source IPs, each row is its own group and the strategy is `stratified_row_no_session_key`. Metrics from that split must not be described as session-aware.
+
+The same split column is used for training, calibration, evaluation, and for the evidence pool of an investigation. Test investigations do not retrieve training flows.
+
+## Retrieval relationships that exist
+
+A flow can be tied to other flows by:
+
+- the same source IP
+- the same destination IP
+- the same source and destination IP
+- a capture-clock window around flows that already share an endpoint
+
+There are no user, host, or endpoint-process fields in this dataset. VERITY does not simulate them.
+
+## Timestamps and other data-quality notes
+
+The CSV timestamps are often minute-resolution and have been reported, in public discussion of the dataset, to disagree with the PCAP clock. VERITY parses several day-first and ISO formats. A parsed value is a naive capture-clock reading used only to order and window flows. It is not labeled as verified UTC. Unparseable timestamps simply make the temporal relationship unavailable.
+
+Class imbalance is reported as counts and as the malicious fraction. It is not "fixed" by resampling. The logistic regression uses `class_weight="balanced"` instead, and that choice is stored on the model.
+
+Evidence ids are a SHA-256 prefix of source file name, original row number, and flow id. They are stable for a given file layout. They are not a claim that the flow id alone is unique; flow ids repeat.
+
+## What is not in scope
+
+LANL, or any dataset that is not a CICFlowMeter-style table, is not loaded. Adding one requires its own column contract and its own leakage note. Do not point the CICIDS loader at an unrelated CSV and interpret a successful binary fit as a CICIDS result. The metadata records the file hashes and the strategy that actually ran.

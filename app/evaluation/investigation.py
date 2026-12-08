@@ -1,0 +1,41 @@
+"""Efficiency metrics for an investigation condition. Computed from run records."""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def efficiency_report(rows: list[dict]) -> dict:
+    if not rows:
+        return {
+            "mean_latency_ms": None,
+            "median_latency_ms": None,
+            "mean_requery_rounds": None,
+            "mean_evidence_count": None,
+            "mean_retrieval_operations": None,
+            "retrieval_failure_rate": None,
+            "llm_calls": 0,
+            "llm_failures": 0,
+            "llm_total_tokens": None,
+            "llm_cost": None,
+        }
+    latency = np.array([float(row["duration_ms"]) for row in rows], dtype=float)
+    rounds = np.array([int(row["requery_rounds"]) for row in rows], dtype=float)
+    evidence = np.array([int(row["evidence_count"]) for row in rows], dtype=float)
+    operations = np.array([int(row["retrieval_operations"]) for row in rows], dtype=float)
+    failures = np.array([int(row["retrieval_failures"]) for row in rows], dtype=float)
+    tokens = [row["llm_tokens"] for row in rows if row.get("llm_tokens") is not None]
+    return {
+        "mean_latency_ms": float(latency.mean()),
+        "median_latency_ms": float(np.median(latency)),
+        "mean_requery_rounds": float(rounds.mean()),
+        "mean_evidence_count": float(evidence.mean()),
+        "mean_retrieval_operations": float(operations.mean()),
+        "retrieval_failure_rate": float((failures > 0).mean()),
+        "llm_calls": int(
+            sum(1 for row in rows if row.get("llm_provider") not in {None, "template"})
+        ),
+        "llm_failures": int(sum(1 for row in rows if row.get("explanation_error"))),
+        "llm_total_tokens": int(sum(tokens)) if tokens else None,
+        "llm_cost": None,
+    }
