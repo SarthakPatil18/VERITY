@@ -153,6 +153,9 @@ From the repository root, with the virtualenv active:
 alembic upgrade head
 pytest
 uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8741
+bash scripts/ci.sh
 ```
+
+`bash scripts/ci.sh` is the continuous-integration sequence: pytest, Ruff, mypy, a clean-database Alembic upgrade and downgrade, and a startup health check. See `docs/ci.md`. It does not need CICIDS2017 or an API key.
 
 See `README.md` for dataset placement and the research scripts.

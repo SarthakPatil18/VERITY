@@ -101,12 +101,19 @@ The process binds to localhost and is intended for local research. It does not a
 ## Tests
 
 ```bash
+bash scripts/ci.sh
+```
+
+That runs pytest, `ruff check`, `ruff format --check`, mypy, an Alembic upgrade and downgrade on a new SQLite file, and a process startup against `/api/v1/health/live`, `/health/ready`, and `/health`. The same steps are in [docs/ci.md](docs/ci.md). They do not download CICIDS2017 and they do not need an API key.
+
+The individual commands are:
+
+```bash
 pytest
 ruff check app tests scripts alembic
 ruff format --check app tests scripts alembic
+mypy app
 ```
-
-Tests use a small CSV with CICFlowMeter-style columns. They do not download CICIDS2017 and they do not call a language-model API.
 
 ## Dataset
 
