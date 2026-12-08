@@ -11,6 +11,8 @@ import logging
 
 from starlette.responses import JSONResponse
 
+from app.core.logging import log_event
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,10 +43,11 @@ class FetchSiteMiddleware:
 
 
 class RequestSizeMiddleware:
-    """Refuse a state-changing body whose Content-Length exceeds the cap.
+    """Refuse a state-changing body that exceeds the cap.
 
-    A missing Content-Length is not treated as an attack. Chunked bodies are
-    still bounded by the schema limits on feature maps and ids.
+    A declared Content-Length above the cap is rejected before the body is
+    read. A missing or chunked length is still counted. The downstream app
+    receives the body only when the total stays within the cap.
     """
 
     def __init__(self, app, max_bytes: int) -> None:
@@ -52,27 +55,59 @@ class RequestSizeMiddleware:
         self.max_bytes = max_bytes
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] == "http" and scope["method"] in {"POST", "PUT", "PATCH"}:
-            headers = {key.lower(): value for key, value in scope["headers"]}
-            raw = headers.get(b"content-length")
-            if raw is not None:
-                try:
-                    size = int(raw.decode("latin-1"))
-                except ValueError:
-                    size = self.max_bytes + 1
-                if size > self.max_bytes:
-                    response = JSONResponse(
-                        status_code=413,
-                        content={
-                            "error": {
-                                "code": "request_too_large",
-                                "message": "The request body exceeds the configured limit.",
-                            }
-                        },
-                    )
-                    await response(scope, receive, send)
-                    return
-        await self.app(scope, receive, send)
+        if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH"}:
+            await self.app(scope, receive, send)
+            return
+        headers = {key.lower(): value for key, value in scope["headers"]}
+        raw = headers.get(b"content-length")
+        if raw is not None:
+            try:
+                declared = int(raw.decode("latin-1"))
+            except ValueError:
+                declared = self.max_bytes + 1
+            if declared > self.max_bytes:
+                await _request_too_large(scope, receive, send)
+                return
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            if message["type"] != "http.request":
+                continue
+            body = message.get("body", b"")
+            total += len(body)
+            if total > self.max_bytes:
+                await _request_too_large(scope, receive, send)
+                return
+            chunks.append(body)
+            if not message.get("more_body", False):
+                break
+        payload = b"".join(chunks)
+        sent = False
+
+        async def replay():
+            nonlocal sent
+            if not sent:
+                sent = True
+                return {"type": "http.request", "body": payload, "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
+
+
+async def _request_too_large(scope, receive, send) -> None:
+    response = JSONResponse(
+        status_code=413,
+        content={
+            "error": {
+                "code": "request_too_large",
+                "message": "The request body exceeds the configured limit.",
+            }
+        },
+    )
+    await response(scope, receive, send)
 
 
 class UnhandledErrorMiddleware:
@@ -92,7 +127,14 @@ class UnhandledErrorMiddleware:
         try:
             await self.app(scope, receive, send)
         except Exception as exc:
-            logger.error("unhandled error: %s", type(exc).__name__)
+            log_event(
+                logger,
+                "unhandled_error",
+                level=logging.ERROR,
+                category="application_error",
+                outcome="internal_error",
+                exception_type=type(exc).__name__,
+            )
             response = JSONResponse(
                 status_code=500,
                 content={

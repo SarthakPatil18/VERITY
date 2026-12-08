@@ -46,7 +46,7 @@ def _dataset(dataset_id: str) -> DatasetTable:
         status="ingested",
         content_hash="a" * 64,
         split_strategy="row",
-        artifact_path="artifacts/datasets/flows.pkl",
+        artifact_path="artifacts/datasets/flows.csv",
         metadata_json={"note": "fixture"},
         created_at=now,
         updated_at=now,

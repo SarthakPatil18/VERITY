@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.exceptions import ConflictError
+from app.core.logging import log_event
 from app.core.timeutil import ensure_utc, utcnow
 from app.schemas.investigation import InvestigationRecord
 from app.storage.tables import (
@@ -17,6 +21,8 @@ from app.storage.tables import (
     InvestigationTable,
     ModelTable,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _dump(record: InvestigationRecord) -> dict:
@@ -29,7 +35,11 @@ class DatasetRepository:
 
     def add(self, row: DatasetTable) -> DatasetTable:
         self._session.add(row)
-        self._session.commit()
+        try:
+            self._session.commit()
+        except IntegrityError:
+            self._session.rollback()
+            raise ConflictError(f"Dataset {row.id} is already registered.") from None
         return row
 
     def get(self, dataset_id: str) -> DatasetTable | None:
@@ -162,16 +172,49 @@ class InvestigationRepository:
         self._session.commit()
 
     def save_explanation(self, investigation_id: str, explanation: dict, provider: str) -> None:
-        row = self._require(investigation_id)
+        row = self._committed(investigation_id)
         row.explanation_json = explanation
         row.explanation_provider = provider
         row.explanation_error = None
         self._session.commit()
 
     def save_explanation_error(self, investigation_id: str, message: str) -> None:
-        row = self._require(investigation_id)
+        row = self._committed(investigation_id)
         row.explanation_error = message
         self._session.commit()
+
+    def mark_interrupted(self, investigation_id: str) -> None:
+        """Record that work stopped before a verdict. Do not replace a saved verdict."""
+        try:
+            self._session.rollback()
+            row = self._session.get(InvestigationTable, investigation_id, populate_existing=True)
+            if row is None or row.verdict is not None or row.error_code is not None:
+                return
+            row.error_code = "investigation_interrupted"
+            row.error_message = "The investigation stopped before a verdict was recorded."
+            self._session.commit()
+        except Exception as exc:
+            log_event(
+                logger,
+                "verdict_persistence",
+                level=logging.ERROR,
+                category="application_error",
+                outcome="not_recorded",
+                investigation_id=investigation_id,
+                exception_type=type(exc).__name__,
+            )
+            try:
+                self._session.rollback()
+            except Exception as rollback_exc:
+                log_event(
+                    logger,
+                    "database_error",
+                    level=logging.ERROR,
+                    category="application_error",
+                    outcome="rollback_failed",
+                    investigation_id=investigation_id,
+                    exception_type=type(rollback_exc).__name__,
+                )
 
     def mark_completed(
         self,
@@ -180,7 +223,7 @@ class InvestigationRepository:
         duration_ms: float,
         history: list[dict],
     ) -> None:
-        row = self._require(investigation_id)
+        row = self._committed(investigation_id)
         row.status = "COMPLETED"
         row.ended_at = ended_at
         row.duration_ms = duration_ms
@@ -199,6 +242,13 @@ class InvestigationRepository:
             raise KeyError(f"Investigation {investigation_id} was not started.")
         return row
 
+    def _committed(self, investigation_id: str) -> InvestigationTable:
+        """Reload the committed row so a later commit cannot flush a dirty verdict."""
+        row = self._session.get(InvestigationTable, investigation_id, populate_existing=True)
+        if row is None:
+            raise KeyError(f"Investigation {investigation_id} was not started.")
+        return row
+
 
 class ExperimentRepository:
     def __init__(self, session: Session) -> None:
@@ -206,7 +256,19 @@ class ExperimentRepository:
 
     def add(self, row: ExperimentTable) -> ExperimentTable:
         self._session.add(row)
-        self._session.commit()
+        try:
+            self._session.commit()
+        except IntegrityError as exc:
+            fingerprint = row.run_fingerprint
+            self._session.rollback()
+            if fingerprint and _fingerprint_conflict(exc):
+                existing = self.find_by_fingerprint(fingerprint)
+                if existing is not None:
+                    raise ConflictError(
+                        f"Experiment {existing.id} already stores this configuration. "
+                        "It was left unchanged. Set allow_repeat to store a new run beside it."
+                    ) from None
+            raise
         return row
 
     def get(self, experiment_id: str) -> ExperimentTable | None:
@@ -214,7 +276,17 @@ class ExperimentRepository:
 
     def find_by_fingerprint(self, fingerprint: str) -> ExperimentTable | None:
         """Return a completed or running row with this fingerprint. Do not modify it."""
-        rows = self._session.scalars(select(ExperimentTable)).all()
+        stored = self._session.scalar(
+            select(ExperimentTable).where(
+                ExperimentTable.run_fingerprint == fingerprint,
+                ExperimentTable.status.in_(("COMPLETED", "RUNNING")),
+            )
+        )
+        if stored is not None:
+            return stored
+        rows = self._session.scalars(
+            select(ExperimentTable).where(ExperimentTable.run_fingerprint.is_(None))
+        ).all()
         for row in rows:
             config = row.config_json or {}
             if config.get("run_fingerprint") != fingerprint:
@@ -275,3 +347,8 @@ def _row_to_record(row: InvestigationTable) -> InvestigationRecord:
             "explanation_provider": row.explanation_provider,
         }
     )
+
+
+def _fingerprint_conflict(exc: IntegrityError) -> bool:
+    text = str(exc.orig).lower()
+    return "run_fingerprint" in text and "foreign key" not in text

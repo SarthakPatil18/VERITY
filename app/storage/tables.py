@@ -119,6 +119,7 @@ class ExperimentTable(Base):
     dataset_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
     model_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
     seed: Mapped[int] = mapped_column(Integer)
+    run_fingerprint: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
     config_json: Mapped[dict] = mapped_column(JSON)
     metrics_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     limitations_json: Mapped[list | None] = mapped_column(JSON, nullable=True)

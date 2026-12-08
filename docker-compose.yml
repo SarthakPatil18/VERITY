@@ -1,17 +1,20 @@
-# Local API and PostgreSQL. This is not a production cluster.
-# Bind stays on localhost. Change the database password before sharing the machine.
+# One API process and PostgreSQL. Not a cluster, and not a production SOC.
+# The database password is not stored in this file.
+# Set VERITY_POSTGRES_PASSWORD in the environment or in a gitignored .env file
+# before `docker compose up`. Use a URL-safe password.
+# Directories mounted into the API must be writable by uid 10001.
 
 services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: verity
-      POSTGRES_PASSWORD: verity
-      POSTGRES_DB: verity
+      POSTGRES_USER: ${VERITY_POSTGRES_USER:-verity}
+      POSTGRES_PASSWORD: ${VERITY_POSTGRES_PASSWORD:?Set VERITY_POSTGRES_PASSWORD}
+      POSTGRES_DB: ${VERITY_POSTGRES_DB:-verity}
     volumes:
       - verity_pg:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U verity -d verity"]
+      test: ["CMD-SHELL", "pg_isready -U ${VERITY_POSTGRES_USER:-verity} -d ${VERITY_POSTGRES_DB:-verity}"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -22,7 +25,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      VERITY_DATABASE_URL: postgresql+psycopg://verity:verity@db:5432/verity
+      VERITY_DATABASE_URL: postgresql+psycopg://${VERITY_POSTGRES_USER:-verity}:${VERITY_POSTGRES_PASSWORD}@db:5432/${VERITY_POSTGRES_DB:-verity}
       VERITY_HOST: 0.0.0.0
       VERITY_PORT: "8741"
       VERITY_AUTO_CREATE_TABLES: "false"

@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import Settings
+from app.core.files import restrict_directory, restrict_sqlite_files, use_private_umask
 from app.storage.tables import Base
 
 
@@ -33,6 +34,7 @@ def create_session_factory(settings: Settings) -> tuple[Engine, sessionmaker[Ses
             if ":memory:" not in url:
                 cursor.execute("PRAGMA journal_mode=WAL")
             cursor.close()
+            restrict_sqlite_files(url)
 
     factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False, future=True)
     return engine, factory
@@ -44,8 +46,9 @@ def init_database(engine: Engine) -> None:
 
 @contextmanager
 def session_scope(settings: Settings) -> Iterator[Session]:
-    settings.artifact_dir.mkdir(parents=True, exist_ok=True)
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    use_private_umask()
+    restrict_directory(settings.artifact_dir)
+    restrict_directory(settings.data_dir)
     engine, factory = create_session_factory(settings)
     init_database(engine)
     session = factory()

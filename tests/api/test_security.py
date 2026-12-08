@@ -11,15 +11,19 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
+from app.agents.explanation.generator import ExplanationGenerator
+from app.agents.retrieval.retriever import DatasetEvidenceRetriever
 from app.api.deps import get_db
 from app.api.middleware import RequestSizeMiddleware
 from app.core.config import Settings
-from app.core.exceptions import DatasetValidationError
+from app.core.exceptions import DatasetValidationError, ExplanationError, RetrievalFailed
 from app.core.logging import RedactingFormatter
+from app.data.frames import load_dataset_frame
 from app.data.loaders.cicids2017 import discover_csv_files
 from app.main import create_app
 from app.services.dataset_service import DatasetService
 from app.services.experiment_service import _public_metrics
+from app.services.investigation_service import InvestigationService
 
 
 def test_openapi_describes_the_unauthenticated_api(client) -> None:
@@ -31,6 +35,99 @@ def test_openapi_describes_the_unauthenticated_api(client) -> None:
     assert "ignored" not in (ingest.get("description") or "").lower()
     assert "ErrorResponse" in body["components"]["schemas"]
     assert "/api/v1/health" in body["paths"]
+
+
+def test_documented_status_codes_match_the_handlers(client, synthetic_csv, settings) -> None:
+    del synthetic_csv
+    denied = client.delete("/api/v1/health")
+    assert denied.status_code == 405
+    assert denied.json()["error"]["code"] == "method_not_allowed"
+    assert client.put("/api/v1/metrics").status_code == 405
+
+    schema = client.get("/openapi.json").json()
+    responses = schema["paths"]["/api/v1/investigations"]["post"]["responses"]
+    assert "405" in responses
+    assert "method_not_allowed" in responses["405"]["description"]
+    retrieval = responses["502"]["description"]
+    assert "NEEDS_REVIEW" in retrieval
+    assert "explanation_error" in retrieval
+    assert retrieval != "Retrieval failed."
+
+    created = client.post(
+        "/api/v1/datasets/synthetic/ingest",
+        json={"relative_path": "cicids/sample.csv", "name": "synthetic", "seed": 42},
+    )
+    assert created.status_code == 201
+    trained = client.post(
+        "/api/v1/models/train",
+        json={
+            "dataset_id": "synthetic",
+            "name": "logistic_baseline",
+            "seed": 42,
+            "calibration": "sigmoid",
+        },
+    )
+    assert trained.status_code == 201, trained.text
+    frame = load_dataset_frame(settings.artifact_dir, "synthetic")
+    evidence_id = str(frame.loc[frame["split"] == "test", "evidence_id"].iloc[0])
+    alert = client.post(
+        "/api/v1/alerts", json={"dataset_id": "synthetic", "evidence_id": evidence_id}
+    )
+    assert alert.status_code == 201, alert.text
+    payload = {
+        "alert_id": alert.json()["alert_id"],
+        "model_id": trained.json()["model_id"],
+        "condition": "investigation_bounded_requery",
+        "generate_explanation": True,
+    }
+
+    def fail_retrieval(self, alert_context):
+        del self, alert_context
+        raise RetrievalFailed("the alert flow is not in this split")
+
+    original_initial = DatasetEvidenceRetriever.initial
+    DatasetEvidenceRetriever.initial = fail_retrieval
+    try:
+        retrieved = client.post("/api/v1/investigations", json=payload)
+    finally:
+        DatasetEvidenceRetriever.initial = original_initial
+    assert retrieved.status_code == 201, retrieved.text
+    body = retrieved.json()
+    assert body["verdict"] == "NEEDS_REVIEW"
+    assert body["decision_reason"] == "retrieval_failure"
+    assert body["error_code"] == "retrieval_failure"
+    assert "error" not in body
+
+    def fail_explanation(self, packet):
+        del self, packet
+        raise ExplanationError("the provider returned invalid JSON")
+
+    original_generate = ExplanationGenerator.generate
+    ExplanationGenerator.generate = fail_explanation
+    try:
+        explained = client.post(
+            "/api/v1/investigations",
+            json={**payload, "condition": "ml_baseline"},
+        )
+    finally:
+        ExplanationGenerator.generate = original_generate
+    assert explained.status_code == 201, explained.text
+    explained_body = explained.json()
+    assert explained_body["verdict"] in {"BENIGN", "MALICIOUS"}
+    assert explained_body["explanation_error"] == "the provider returned invalid JSON"
+
+    def leak(self, **kwargs):
+        del self, kwargs
+        raise RetrievalFailed("not caught by the controller")
+
+    original_run = InvestigationService.run
+    InvestigationService.run = leak
+    try:
+        escaped = client.post("/api/v1/investigations", json=payload)
+    finally:
+        InvestigationService.run = original_run
+    assert escaped.status_code == 502
+    assert escaped.json()["error"]["code"] == "retrieval_failed"
 
 
 def test_unknown_route_and_malformed_json_use_the_error_shape(client) -> None:

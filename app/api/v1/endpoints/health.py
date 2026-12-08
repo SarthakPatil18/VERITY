@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db, get_settings
 from app.core.config import Settings
 from app.core.constants import APP_VERSION
+from app.core.logging import log_event
 from app.schemas.common import HealthResponse, LivenessResponse
 
 router = APIRouter()
@@ -47,7 +48,14 @@ def _database_health(response: Response, session: Session, settings: Settings) -
     try:
         session.execute(text("SELECT 1"))
     except Exception as exc:
-        logger.error("health check failed: %s", type(exc).__name__)
+        log_event(
+            logger,
+            "database_error",
+            level=logging.ERROR,
+            category="application_error",
+            outcome="health_check",
+            exception_type=type(exc).__name__,
+        )
         database = "unavailable"
         response.status_code = 503
     return HealthResponse(

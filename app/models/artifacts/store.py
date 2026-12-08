@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from pathlib import Path
 
 import joblib
 
 from app.core.constants import ARTIFACT_SCHEMA_VERSION
 from app.core.exceptions import ModelNotReadyError
+from app.core.files import restrict_directory, restrict_file
+from app.core.logging import log_event
 from app.core.security import assert_under_root
 from app.data.columns import is_blocked_model_feature
 from app.models.calibration.calibrator import ProbabilityCalibrator
@@ -18,12 +21,47 @@ logger = logging.getLogger(__name__)
 
 
 def save_artifact(path: Path, payload: dict) -> str:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    restrict_directory(path.parent)
     joblib.dump(payload, path)
+    restrict_file(path)
     return _sha256(path)
 
 
-def load_artifact(path: Path, artifact_root: Path, *, expected_sha256: str | None = None) -> dict:
+def load_artifact(
+    path: Path,
+    artifact_root: Path,
+    *,
+    expected_sha256: str | None = None,
+    model_id: str | None = None,
+) -> dict:
+    started = time.perf_counter()
+    try:
+        payload = _read_artifact(path, artifact_root, expected_sha256=expected_sha256)
+    except ModelNotReadyError as exc:
+        cause = exc.__cause__
+        log_event(
+            logger,
+            "model_load",
+            level=logging.ERROR,
+            category="application_error",
+            outcome="model_not_ready",
+            exception_type=type(cause).__name__ if cause is not None else "ModelNotReadyError",
+            model_id=model_id,
+            duration_ms=(time.perf_counter() - started) * 1000.0,
+        )
+        raise
+    log_event(
+        logger,
+        "model_load",
+        category="expected",
+        outcome="ok",
+        model_id=model_id,
+        duration_ms=(time.perf_counter() - started) * 1000.0,
+    )
+    return payload
+
+
+def _read_artifact(path: Path, artifact_root: Path, *, expected_sha256: str | None) -> dict:
     try:
         resolved = assert_under_root(artifact_root, path)
     except Exception as exc:
@@ -43,7 +81,6 @@ def load_artifact(path: Path, artifact_root: Path, *, expected_sha256: str | Non
     try:
         payload = joblib.load(resolved)
     except Exception as exc:
-        logger.warning("model artifact load failed: %s", type(exc).__name__)
         raise ModelNotReadyError(
             "The model artifact could not be loaded. Train the baseline again."
         ) from exc
@@ -73,6 +110,13 @@ def load_artifact(path: Path, artifact_root: Path, *, expected_sha256: str | Non
     calibrator = payload.get("calibrator")
     if not isinstance(calibrator, ProbabilityCalibrator):
         raise ModelNotReadyError("The model artifact does not contain a fitted calibrator.")
+    if not calibrator.is_fitted():
+        raise ModelNotReadyError("The model artifact calibrator is not fit.")
+    recorded = payload["metadata"].get("calibration_method")
+    if recorded != calibrator.method:
+        raise ModelNotReadyError(
+            "The calibrator method does not match the method stored in the model metadata."
+        )
     return payload
 
 

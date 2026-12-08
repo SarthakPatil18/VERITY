@@ -23,6 +23,7 @@ from app.api.middleware import (
 from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.constants import APP_VERSION
+from app.core.files import restrict_directory, restrict_sqlite_files, use_private_umask
 from app.core.logging import configure_logging
 from app.integrations.llm.provider import build_explanation_provider
 from app.services.dataset_cache import DatasetCache
@@ -34,9 +35,10 @@ logger = logging.getLogger(__name__)
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
-    settings.artifact_dir.mkdir(parents=True, exist_ok=True)
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
-    settings.log_dir.mkdir(parents=True, exist_ok=True)
+    use_private_umask()
+    restrict_directory(settings.artifact_dir)
+    restrict_directory(settings.data_dir)
+    restrict_directory(settings.log_dir)
     configure_logging(settings)
     engine, session_factory = create_session_factory(settings)
 
@@ -45,6 +47,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         logger.info("VERITY starting %s", app.state.settings.public_dict())
         if app.state.settings.auto_create_tables:
             Base.metadata.create_all(bind=app.state.engine)
+        restrict_sqlite_files(app.state.settings.database_url)
         yield
         logger.info("VERITY disposing the database engine")
         app.state.engine.dispose()

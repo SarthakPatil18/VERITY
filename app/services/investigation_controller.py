@@ -7,9 +7,11 @@ has been passed to the repository.
 
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 
 from app.agents.explanation.generator import ExplanationGenerator
 from app.agents.pattern_matching.matcher import PatternMatcher
@@ -24,6 +26,7 @@ from app.core.exceptions import (
     PredictionInputError,
     RetrievalFailed,
 )
+from app.core.logging import bind_correlation, log_event
 from app.core.timeutil import utcnow
 from app.schemas.alert import AlertContext
 from app.schemas.evidence import EvidenceRecord
@@ -33,6 +36,8 @@ from app.schemas.investigation import HistoryEvent, InvestigationDecision, Inves
 from app.schemas.prediction import PredictionResult
 from app.schemas.requery import RequeryRequest
 from app.services.verdict_service import restore_verdict, verdict_snapshot
+
+logger = logging.getLogger(__name__)
 
 PERMITTED_ACTIONS = {"same_source_ip", "same_destination_ip"}
 
@@ -98,14 +103,47 @@ class InvestigationController:
         investigation_id = request.investigation_id or str(uuid.uuid4())
         history: list[HistoryEvent] = []
         evidence: list[EvidenceRecord] = []
-        self._repository.start(
-            investigation_id,
-            request.alert.alert_id,
-            request.condition,
-            started_at,
-            request.model_id,
-            request.alert.dataset_id,
-        )
+        with bind_correlation(investigation_id=investigation_id):
+            self._repository.start(
+                investigation_id,
+                request.alert.alert_id,
+                request.condition,
+                started_at,
+                request.model_id,
+                request.alert.dataset_id,
+            )
+            try:
+                return self._run_opened(
+                    request, investigation_id, started_at, started, history, evidence
+                )
+            except Exception as exc:
+                log_event(
+                    logger,
+                    "investigation_interrupted",
+                    level=logging.ERROR,
+                    category="application_error",
+                    outcome="interrupted",
+                    exception_type=type(exc).__name__,
+                    alert_id=request.alert.alert_id,
+                    condition=request.condition,
+                    model_id=request.model_id,
+                    duration_ms=_duration_ms(started),
+                )
+                self._persist_interruption(investigation_id)
+                raise
+
+    def _persist_interruption(self, investigation_id: str) -> None:
+        self._repository.mark_interrupted(investigation_id)
+
+    def _run_opened(
+        self,
+        request: ControllerRequest,
+        investigation_id: str,
+        started_at: datetime,
+        started: float,
+        history: list[HistoryEvent],
+        evidence: list[EvidenceRecord],
+    ) -> InvestigationRecord:
         self._transition(history, "CREATED", {})
         self._transition(history, "VALIDATED", {})
 
@@ -130,6 +168,7 @@ class InvestigationController:
 
         if request.condition != "ml_baseline":
             retrieval_operations += 1
+            retrieval_started = time.perf_counter()
             try:
                 initial = self._retriever.initial(request.alert)
                 source_ip, destination_ip = resolve_endpoints(request.alert, evidence)
@@ -148,10 +187,29 @@ class InvestigationController:
                         "duplicate_ids": duplicate_ids,
                     },
                 )
+                _log_retrieval(
+                    phase="initial",
+                    outcome="ok",
+                    started=retrieval_started,
+                    returned=len(accepted),
+                    contradictory=len(contradictory_ids),
+                    duplicates=len(duplicate_ids),
+                    retrieval_latency_ms=initial.latency_ms,
+                    alert_id=request.alert.alert_id,
+                    condition=request.condition,
+                )
             except RetrievalFailed as exc:
                 retrieval_failures += 1
                 error_code = "retrieval_failure"
                 error_message = exc.message
+                _log_retrieval(
+                    phase="initial",
+                    outcome="retrieval_failure",
+                    started=retrieval_started,
+                    returned=0,
+                    alert_id=request.alert.alert_id,
+                    condition=request.condition,
+                )
                 return self._close(
                     request,
                     record,
@@ -169,6 +227,7 @@ class InvestigationController:
 
         if request.condition == "oracle_retrieval":
             retrieval_operations += 1
+            retrieval_started = time.perf_counter()
             try:
                 neighborhood = self._retriever.neighborhood(
                     request.alert, {item.evidence_id for item in evidence}
@@ -195,8 +254,27 @@ class InvestigationController:
                         "duplicate_ids": duplicate_ids,
                     },
                 )
+                _log_retrieval(
+                    phase="oracle",
+                    outcome="ok",
+                    started=retrieval_started,
+                    returned=len(accepted),
+                    contradictory=len(contradictory_ids),
+                    duplicates=len(duplicate_ids),
+                    retrieval_latency_ms=neighborhood.latency_ms,
+                    alert_id=request.alert.alert_id,
+                    condition=request.condition,
+                )
             except RetrievalFailed as exc:
                 retrieval_failures += 1
+                _log_retrieval(
+                    phase="oracle",
+                    outcome="retrieval_failure",
+                    started=retrieval_started,
+                    returned=0,
+                    alert_id=request.alert.alert_id,
+                    condition=request.condition,
+                )
                 return self._close(
                     request,
                     record,
@@ -212,9 +290,22 @@ class InvestigationController:
                     history=history,
                 )
 
+        predict_started = time.perf_counter()
         try:
             prediction = self._matcher.predict(request.alert.features)
         except (ModelNotReadyError, PredictionInputError, AlertValidationError) as exc:
+            log_event(
+                logger,
+                "prediction",
+                level=logging.WARNING,
+                category="expected",
+                outcome="model_failure",
+                error_code=exc.code,
+                model_id=request.model_id,
+                alert_id=request.alert.alert_id,
+                condition=request.condition,
+                duration_ms=_duration_ms(predict_started),
+            )
             return self._close(
                 request,
                 record,
@@ -229,6 +320,19 @@ class InvestigationController:
                 started=started,
                 history=history,
             )
+        log_event(
+            logger,
+            "prediction",
+            category="expected",
+            outcome="ok",
+            model_id=request.model_id,
+            alert_id=request.alert.alert_id,
+            condition=request.condition,
+            predicted_label=prediction.predicted_label,
+            is_calibrated=prediction.is_calibrated,
+            calibrated_confidence=prediction.calibrated_confidence,
+            duration_ms=_duration_ms(predict_started),
+        )
         self._transition(history, "PREDICTED", {"predicted_label": prediction.predicted_label})
 
         if request.condition == "ml_baseline":
@@ -342,6 +446,7 @@ class InvestigationController:
                     "retrieval_reason": decision.reason,
                 },
             )
+            retrieval_started = time.perf_counter()
             try:
                 result = self._retriever.additional(
                     request.alert,
@@ -359,12 +464,26 @@ class InvestigationController:
                 error_code = "retrieval_failure"
                 error_message = exc.message
                 decision = _review("retrieval_failure")
+                _log_requery(
+                    outcome="retrieval_failure",
+                    started=retrieval_started,
+                    round_number=rounds,
+                    action=action,
+                    condition=request.condition,
+                )
                 break
             if result.error:
                 failures += 1
                 error_code = "retrieval_failure"
                 error_message = result.error
                 decision = _review("retrieval_failure")
+                _log_requery(
+                    outcome="retrieval_failure",
+                    started=retrieval_started,
+                    round_number=rounds,
+                    action=action,
+                    condition=request.condition,
+                )
                 break
             accepted, contradictory_ids, duplicate_ids = admit_records(
                 source_ip, destination_ip, request.alert.evidence_id, result.records, evidence
@@ -384,6 +503,17 @@ class InvestigationController:
                     "contradictory_ids": contradictory_ids,
                     "duplicate_ids": duplicate_ids,
                 },
+            )
+            _log_requery(
+                outcome="ok",
+                started=retrieval_started,
+                round_number=rounds,
+                action=action,
+                condition=request.condition,
+                returned=len(accepted),
+                contradictory=len(contradictory_ids),
+                duplicates=len(duplicate_ids),
+                retrieval_latency_ms=result.latency_ms,
             )
         return decision, rounds, operations, failures, error_code, error_message
 
@@ -441,7 +571,35 @@ class InvestigationController:
             history, "VERDICT_RECORDED", {"verdict": verdict, "reason": decision.reason}
         )
         record = record.model_copy(update={"history": list(history)})
+        persist_started = time.perf_counter()
         self._repository.save_verdict(record)
+        log_event(
+            logger,
+            "verdict_persisted",
+            category="expected",
+            outcome="ok",
+            alert_id=record.alert_id,
+            condition=request.condition,
+            model_id=request.model_id,
+            verdict=verdict,
+            reason=decision.reason,
+            error_code=error_code,
+            requery_rounds=rounds,
+            duration_ms=_duration_ms(persist_started),
+        )
+        if verdict == "NEEDS_REVIEW":
+            log_event(
+                logger,
+                "needs_review",
+                category="expected",
+                outcome="needs_review",
+                alert_id=record.alert_id,
+                condition=request.condition,
+                model_id=request.model_id,
+                reason=decision.reason,
+                error_code=error_code,
+                requery_rounds=rounds,
+            )
         snapshot = verdict_snapshot(record)
         evidence_ids = list(record.evidence_ids)
         evidence = list(record.evidence)
@@ -472,6 +630,23 @@ class InvestigationController:
             duration_ms,
             [event.model_dump(mode="json") for event in record.history],
         )
+        log_event(
+            logger,
+            "investigation_completed",
+            category="expected",
+            outcome="completed",
+            alert_id=record.alert_id,
+            condition=request.condition,
+            model_id=request.model_id,
+            verdict=record.verdict,
+            reason=record.decision_reason,
+            error_code=record.error_code,
+            requery_rounds=record.requery_rounds,
+            retrieval_operations=record.retrieval_operations,
+            retrieval_failures=record.retrieval_failures,
+            explanation_error=record.explanation_error is not None,
+            duration_ms=duration_ms,
+        )
         return record
 
     def _explain(self, request, record, prediction, reason: str) -> InvestigationRecord:
@@ -493,19 +668,56 @@ class InvestigationController:
             known_limitations=request.known_limitations,
             condition=request.condition,
         )
+        explain_started = time.perf_counter()
         try:
             explanation = self._explainer.generate(packet)
         except ExplanationError as exc:
             self._repository.save_explanation_error(record.investigation_id, exc.message)
+            log_event(
+                logger,
+                "explanation_failed",
+                level=logging.WARNING,
+                category="expected",
+                outcome=exc.code,
+                alert_id=record.alert_id,
+                condition=request.condition,
+                model_id=request.model_id,
+                duration_ms=_duration_ms(explain_started),
+            )
             return record.model_copy(update={"explanation_error": exc.message})
-        except Exception:
+        except Exception as exc:
             message = "Explanation generation failed."
             self._repository.save_explanation_error(record.investigation_id, message)
+            log_event(
+                logger,
+                "explanation_failed",
+                level=logging.ERROR,
+                category="application_error",
+                outcome="error",
+                exception_type=type(exc).__name__,
+                alert_id=record.alert_id,
+                condition=request.condition,
+                model_id=request.model_id,
+                duration_ms=_duration_ms(explain_started),
+            )
             return record.model_copy(update={"explanation_error": message})
         self._repository.save_explanation(
             record.investigation_id,
             explanation.model_dump(mode="json"),
             explanation.provider,
+        )
+        log_event(
+            logger,
+            "explanation_generated",
+            category="expected",
+            outcome="ok",
+            alert_id=record.alert_id,
+            condition=request.condition,
+            model_id=request.model_id,
+            provider=explanation.provider,
+            cited_features=len(explanation.influential_features),
+            evidence_references=len(explanation.evidence_references),
+            duration_ms=_duration_ms(explain_started),
         )
         self._transition(record.history, "EXPLAINED", {"provider": explanation.provider})
         return record.model_copy(
@@ -576,6 +788,66 @@ def admit_records(
         seen.add(record.evidence_id)
         accepted.append(record)
     return accepted, contradictory, duplicates
+
+
+def _duration_ms(started: float) -> float:
+    return (time.perf_counter() - started) * 1000.0
+
+
+def _log_retrieval(
+    *,
+    phase: str,
+    outcome: str,
+    started: float,
+    returned: int,
+    alert_id: str,
+    condition: str,
+    contradictory: int | None = None,
+    duplicates: int | None = None,
+    retrieval_latency_ms: float | None = None,
+) -> None:
+    log_event(
+        logger,
+        "evidence_retrieval",
+        category="expected",
+        outcome=outcome,
+        phase=phase,
+        alert_id=alert_id,
+        condition=condition,
+        returned=returned,
+        contradictory=contradictory,
+        duplicates=duplicates,
+        retrieval_latency_ms=retrieval_latency_ms,
+        duration_ms=_duration_ms(started),
+    )
+
+
+def _log_requery(
+    *,
+    outcome: str,
+    started: float,
+    round_number: int,
+    action: str,
+    condition: str,
+    returned: int | None = None,
+    contradictory: int | None = None,
+    duplicates: int | None = None,
+    retrieval_latency_ms: float | None = None,
+) -> None:
+    log_event(
+        logger,
+        "requery",
+        category="expected",
+        outcome=outcome,
+        round=round_number,
+        action=action,
+        condition=condition,
+        returned=returned,
+        contradictory=contradictory,
+        duplicates=duplicates,
+        retrieval_latency_ms=retrieval_latency_ms,
+        duration_ms=_duration_ms(started),
+    )
 
 
 def _reason(records: list[EvidenceRecord]) -> str | None:

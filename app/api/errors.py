@@ -13,6 +13,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from app.core.exceptions import VerityError
+from app.core.logging import log_event
 
 logger = logging.getLogger(__name__)
 
@@ -73,7 +74,14 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(OperationalError)
     async def database_error(_request: Request, exc: OperationalError) -> JSONResponse:
-        logger.error("database error: %s", type(exc).__name__)
+        log_event(
+            logger,
+            "database_error",
+            level=logging.ERROR,
+            category="application_error",
+            outcome="database_unavailable",
+            exception_type=type(exc).__name__,
+        )
         return JSONResponse(
             status_code=503,
             content={

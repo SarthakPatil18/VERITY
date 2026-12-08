@@ -49,6 +49,9 @@ class MemoryRepo:
     def mark_completed(self, investigation_id, ended_at, duration_ms, history) -> None:
         self.events.append("completed")
 
+    def mark_interrupted(self, investigation_id) -> None:
+        self.events.append("interrupted")
+
 
 class Predictor:
     def __init__(

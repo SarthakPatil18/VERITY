@@ -85,10 +85,10 @@ Responsibilities are listed in [modules.md](modules.md). The pieces that decide 
 | Data | Where |
 | --- | --- |
 | Dataset metadata, alerts, ground truth, investigations, experiments | SQL. See [database.md](database.md) |
-| Cleaned flows | `artifacts/datasets/<id>/flows.pkl` plus `metadata.json` |
+| Cleaned flows | `artifacts/datasets/<id>/flows.csv` plus `metadata.json` (`frame_sha256`) |
 | Model | `artifacts/models/<id>.joblib` |
 
-Pickle and joblib files are loaded only from the artifact directory. They are not a safe interchange format for untrusted uploads.
+Flow frames are CSV. The loader checks the digest and refuses a `.pkl` name or a pickle protocol header. Model files are joblib, confined to the artifact directory, and checked against the stored digest. A matching joblib file still executes, so it is not an upload format. Artifact files are owner-only.
 
 ## Failure behavior
 

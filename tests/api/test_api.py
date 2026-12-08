@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import pandas as pd
+from app.data.frames import load_dataset_frame
 
 
 def _ingest(client, settings) -> dict:
@@ -81,7 +81,7 @@ def test_dataset_model_alert_investigation_and_experiment(client, settings, synt
         == 404
     )
 
-    frame = pd.read_pickle(settings.artifact_dir / "datasets" / "synthetic" / "flows.pkl")
+    frame = load_dataset_frame(settings.artifact_dir, "synthetic")
     evidence_id = str(frame.loc[frame["split"] == "test", "evidence_id"].iloc[0])
     created = client.post(
         "/api/v1/alerts", json={"dataset_id": "synthetic", "evidence_id": evidence_id}

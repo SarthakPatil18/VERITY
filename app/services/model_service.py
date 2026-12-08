@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from uuid import uuid4
 
 import numpy as np
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import NotFoundError, VerityError
+from app.core.logging import log_event
 from app.core.timeutil import utcnow
 from app.evaluation.calibration import calibration_report
 from app.evaluation.classification import classification_report
@@ -20,6 +23,8 @@ from app.services.dataset_cache import DatasetCache
 from app.storage.repositories import DatasetRepository, ModelRepository
 from app.storage.tables import ModelTable
 
+logger = logging.getLogger(__name__)
+
 
 class ModelService:
     def __init__(self, session: Session, settings: Settings, cache: DatasetCache) -> None:
@@ -30,6 +35,38 @@ class ModelService:
         self._datasets = DatasetRepository(session)
 
     def train(self, *, dataset_id: str, name: str, seed: int, calibration: str) -> ModelResponse:
+        started = time.perf_counter()
+        try:
+            return self._train(
+                dataset_id=dataset_id,
+                name=name,
+                seed=seed,
+                calibration=calibration,
+                started=started,
+            )
+        except VerityError as exc:
+            log_event(
+                logger,
+                "model_training",
+                level=logging.WARNING,
+                category="expected",
+                outcome=exc.code,
+                dataset_id=dataset_id,
+                calibration=calibration,
+                seed=seed,
+                duration_ms=(time.perf_counter() - started) * 1000.0,
+            )
+            raise
+
+    def _train(
+        self,
+        *,
+        dataset_id: str,
+        name: str,
+        seed: int,
+        calibration: str,
+        started: float,
+    ) -> ModelResponse:
         dataset = self._datasets.get(dataset_id)
         if dataset is None:
             raise NotFoundError(f"Dataset {dataset_id} was not found.")
@@ -74,6 +111,22 @@ class ModelService:
             created_at=utcnow(),
         )
         self._models.add(row)
+        metrics = trained.metrics
+        log_event(
+            logger,
+            "model_training",
+            category="expected",
+            outcome="ok",
+            model_id=model_id,
+            dataset_id=dataset.id,
+            calibration=calibration,
+            seed=seed,
+            algorithm=row.algorithm,
+            n_train=metrics.get("n_train"),
+            n_validation=metrics.get("n_validation"),
+            n_test=metrics.get("n_test"),
+            duration_ms=(time.perf_counter() - started) * 1000.0,
+        )
         return _to_response(row)
 
     def evaluate(self, model_id: str, split: str) -> EvaluationReport:
@@ -85,6 +138,7 @@ class ModelService:
             _path(row.artifact_path),
             self._settings.artifact_dir,
             expected_sha256=row.artifact_sha256,
+            model_id=row.id,
         )
         frame, _metadata = self._cache.load(
             dataset.id,
@@ -144,6 +198,7 @@ class ModelService:
             _path(row.artifact_path),
             self._settings.artifact_dir,
             expected_sha256=row.artifact_sha256,
+            model_id=row.id,
         )
         artifact["metadata"]["version"] = row.version
         return row, PredictionService(artifact)

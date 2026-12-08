@@ -8,8 +8,10 @@ from pathlib import Path
 
 import pandas as pd
 
+from app.core.exceptions import DatasetValidationError
 from app.core.security import assert_under_root
 from app.data.evidence_store.store import EvidenceStore
+from app.data.frames import read_frame
 
 
 class DatasetCache:
@@ -25,8 +27,14 @@ class DatasetCache:
             if cached and cached[0] == content_hash:
                 return cached[1], cached[2]
         path = assert_under_root(artifact_root, artifact_path)
-        frame = pd.read_pickle(path)
-        metadata = json.loads(path.with_name("metadata.json").read_text(encoding="utf-8"))
+        metadata_path = path.with_name("metadata.json")
+        if not metadata_path.is_file():
+            raise DatasetValidationError("The dataset frame digest is missing.")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        expected = metadata.get("frame_sha256")
+        if not isinstance(expected, str) or len(expected) != 64:
+            raise DatasetValidationError("The dataset frame digest is missing.")
+        frame = read_frame(path, expected_sha256=expected)
         with self._lock:
             self._frames[dataset_id] = (content_hash, frame, metadata)
         return frame, metadata
