@@ -1,0 +1,18 @@
+{
+  "dataset": "CICIDS2017",
+  "status": "not_run",
+  "reason": "data/cicids2017 does not exist. No condition was executed and no metric was computed.",
+  "validation_report": "docs/reports/cicids2017-dataset-validation.json",
+  "model_id": null,
+  "cohort_sha256": null,
+  "conditions": {
+    "ml_baseline": null,
+    "investigation_no_requery": null,
+    "investigation_bounded_requery": null,
+    "oracle_retrieval": null
+  },
+  "metrics": null,
+  "llm_tokens": null,
+  "llm_cost": null,
+  "experiment_rows_written": 0
+}
