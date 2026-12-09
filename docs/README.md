@@ -10,6 +10,10 @@ These pages describe the backend that is in the repository. They do not report a
 | API and example requests | [api.md](api.md) |
 | Database schema | [database.md](database.md) |
 | Dataset ingestion | [dataset.md](dataset.md) |
+| CICIDS2017 file check | [reports/cicids2017-dataset-validation.md](reports/cicids2017-dataset-validation.md) |
+| CICIDS2017 baseline | [reports/cicids2017-baseline-results.md](reports/cicids2017-baseline-results.md) |
+| CICIDS2017 four conditions | [reports/cicids2017-four-condition-results.md](reports/cicids2017-four-condition-results.md) |
+| CICIDS2017 statistics | [reports/cicids2017-statistical-analysis.md](reports/cicids2017-statistical-analysis.md) |
 | Training | [training.md](training.md) |
 | Calibration | [training.md](training.md#calibration) |
 | Evidence retrieval | [investigation.md](investigation.md#evidence-retrieval) |
