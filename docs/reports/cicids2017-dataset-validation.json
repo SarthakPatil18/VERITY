@@ -1,0 +1,136 @@
+{
+  "dataset": "CICIDS2017",
+  "checked_at": "2026-12-09T02:10:19Z",
+  "path": "data/cicids2017",
+  "resolved_path": "/Users/sarthak/Desktop/verity/data/cicids2017",
+  "files_modified": false,
+  "records_dropped_on_disk": 0,
+  "labels_rewritten_on_disk": false,
+  "model_trained": false,
+  "stopped": true,
+  "csv_parsing_succeeded": false,
+  "pipeline_compatible": false,
+  "retrieval_experiment_compatible": false,
+  "provenance_confirmed": false,
+  "dataset_valid": false,
+  "research_ready": false,
+  "validity_statement": "A successful CSV parse is not dataset validity. This repository has no UNB checksum list, so a filename match would not prove that the bytes are the published archive.",
+  "data_directory": {
+    "path": "data",
+    "exists": true,
+    "entries": []
+  },
+  "published_flow_files": [
+    {
+      "name": "Monday-WorkingHours.pcap_ISCX.csv",
+      "found": false
+    },
+    {
+      "name": "Tuesday-WorkingHours.pcap_ISCX.csv",
+      "found": false
+    },
+    {
+      "name": "Wednesday-workingHours.pcap_ISCX.csv",
+      "found": false
+    },
+    {
+      "name": "Thursday-WorkingHours-Morning-WebAttacks.pcap_ISCX.csv",
+      "found": false
+    },
+    {
+      "name": "Thursday-WorkingHours-Afternoon-Infilteration.pcap_ISCX.csv",
+      "found": false
+    },
+    {
+      "name": "Friday-WorkingHours-Morning.pcap_ISCX.csv",
+      "found": false
+    },
+    {
+      "name": "Friday-WorkingHours-Afternoon-PortScan.pcap_ISCX.csv",
+      "found": false
+    },
+    {
+      "name": "Friday-WorkingHours-Afternoon-DDos.pcap_ISCX.csv",
+      "found": false
+    }
+  ],
+  "files": [],
+  "problems": [
+    {
+      "severity": "blocking",
+      "code": "no_csv_files",
+      "message": "Dataset path does not exist inside the data directory."
+    }
+  ],
+  "status": "blocked",
+  "stop_reason": "Dataset path does not exist inside the data directory.",
+  "checks": {
+    "files": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "schemas": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "required_columns": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "duplicate_headers": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "missing_and_invalid_values": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "class_distribution": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "benign_and_malicious_counts": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "duplicate_records": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "ip_availability": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "potential_data_leakage": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    },
+    "pipeline_compatibility": {
+      "status": "not_run",
+      "measured": false,
+      "reason": "Dataset path does not exist inside the data directory.",
+      "summary": "Dataset path does not exist inside the data directory."
+    }
+  },
+  "measured": false
+}
