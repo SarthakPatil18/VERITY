@@ -9,9 +9,12 @@ The files are not in this repository. Nothing in the test suite is a CICIDS2017 
 3. Inspect, then register:
 
 ```bash
+python scripts/validate_cicids2017.py --csv data/cicids2017
 python scripts/inspect_dataset.py --csv data/cicids2017
 python scripts/train_baseline.py --csv data/cicids2017 --dataset-id cicids2017 --seed 42
 ```
+
+`validate_cicids2017.py` only reads. It writes `docs/reports/cicids2017-dataset-validation.md` and the JSON beside it. It does not train, and a successful parse is not treated as proof that the files are the published archive.
 
 `train_baseline.py` ingests and fits. To ingest without training:
 
