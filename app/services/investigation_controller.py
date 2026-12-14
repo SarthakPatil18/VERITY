@@ -706,6 +706,7 @@ class InvestigationController:
             explanation.model_dump(mode="json"),
             explanation.provider,
         )
+        explain_duration_ms = _duration_ms(explain_started)
         log_event(
             logger,
             "explanation_generated",
@@ -717,9 +718,13 @@ class InvestigationController:
             provider=explanation.provider,
             cited_features=len(explanation.influential_features),
             evidence_references=len(explanation.evidence_references),
-            duration_ms=_duration_ms(explain_started),
+            duration_ms=explain_duration_ms,
         )
-        self._transition(record.history, "EXPLAINED", {"provider": explanation.provider})
+        self._transition(
+            record.history,
+            "EXPLAINED",
+            {"provider": explanation.provider, "explanation_latency_ms": explain_duration_ms},
+        )
         return record.model_copy(
             update={
                 "explanation": explanation,

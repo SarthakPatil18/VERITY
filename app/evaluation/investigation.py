@@ -10,6 +10,7 @@ def efficiency_report(rows: list[dict]) -> dict:
         return {
             "mean_latency_ms": None,
             "median_latency_ms": None,
+            "p95_latency_ms": None,
             "mean_requery_rounds": None,
             "mean_evidence_count": None,
             "evidence_volume": None,
@@ -22,6 +23,8 @@ def efficiency_report(rows: list[dict]) -> dict:
             "llm_cost": None,
             "mean_retrieval_latency_ms": None,
             "retrieval_latency_ms": None,
+            "mean_explanation_latency_ms": None,
+            "explanation_latency_ms": None,
         }
     latency = np.array([float(row["duration_ms"]) for row in rows], dtype=float)
     rounds = np.array([int(row["requery_rounds"]) for row in rows], dtype=float)
@@ -38,9 +41,19 @@ def efficiency_report(rows: list[dict]) -> dict:
     else:
         mean_retrieval_latency = None
         total_retrieval_latency = None
+    if any("explanation_latency_ms" in row for row in rows):
+        explanation_latency = np.array(
+            [float(row.get("explanation_latency_ms") or 0.0) for row in rows], dtype=float
+        )
+        mean_explanation_latency = float(explanation_latency.mean())
+        total_explanation_latency = float(explanation_latency.sum())
+    else:
+        mean_explanation_latency = None
+        total_explanation_latency = None
     return {
         "mean_latency_ms": float(latency.mean()),
         "median_latency_ms": float(np.median(latency)),
+        "p95_latency_ms": float(np.percentile(latency, 95)),
         "mean_requery_rounds": float(rounds.mean()),
         "mean_evidence_count": float(evidence.mean()),
         "evidence_volume": int(evidence.sum()),
@@ -55,4 +68,6 @@ def efficiency_report(rows: list[dict]) -> dict:
         "llm_cost": None,
         "mean_retrieval_latency_ms": mean_retrieval_latency,
         "retrieval_latency_ms": total_retrieval_latency,
+        "mean_explanation_latency_ms": mean_explanation_latency,
+        "explanation_latency_ms": total_explanation_latency,
     }

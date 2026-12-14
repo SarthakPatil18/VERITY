@@ -262,6 +262,7 @@ class ExperimentService:
                     )
                 provenance = _provenance(record)
                 retrieval_latency_ms = _retrieval_latency_ms(record.history)
+                explanation_latency_ms = _explanation_latency_ms(record.history)
                 outcome = {
                     "evidence_id": evidence_id,
                     "verdict": record.verdict,
@@ -275,6 +276,7 @@ class ExperimentService:
                     "retrieval_operations": record.retrieval_operations,
                     "retrieval_failures": record.retrieval_failures,
                     "retrieval_latency_ms": retrieval_latency_ms,
+                    "explanation_latency_ms": explanation_latency_ms,
                     "llm_provider": record.explanation_provider,
                     "explanation_error": record.explanation_error,
                     "llm_tokens": tokens,
@@ -304,6 +306,7 @@ class ExperimentService:
                         "retrieval_operations": record.retrieval_operations,
                         "retrieval_failures": record.retrieval_failures,
                         "retrieval_latency_ms": retrieval_latency_ms,
+                        "explanation_latency_ms": explanation_latency_ms,
                         "duration_ms": record.duration_ms,
                         "explanation_provider": record.explanation_provider,
                         "explanation_error": record.explanation_error,
@@ -466,6 +469,15 @@ def _retrieval_latency_ms(history: list) -> float:
     total = 0.0
     for event in history:
         value = event.detail.get("latency_ms")
+        if isinstance(value, int | float):
+            total += float(value)
+    return total
+
+
+def _explanation_latency_ms(history: list) -> float:
+    total = 0.0
+    for event in history:
+        value = event.detail.get("explanation_latency_ms")
         if isinstance(value, int | float):
             total += float(value)
     return total

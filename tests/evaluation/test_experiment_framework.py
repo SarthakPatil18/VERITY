@@ -178,6 +178,7 @@ def test_four_conditions_share_a_cohort_and_a_repeat_does_not_overwrite(settings
         assert isinstance(case["requery_reasons"], list)
         assert isinstance(case["retrieval_reasons"], list)
         assert case["retrieval_latency_ms"] >= 0
+        assert case["explanation_latency_ms"] >= 0
         assert (
             item.config["retrieval"]["temporal_window_seconds"] == settings.temporal_window_seconds
         )
@@ -193,6 +194,8 @@ def test_four_conditions_share_a_cohort_and_a_repeat_does_not_overwrite(settings
             assert "source_ip" not in evidence
     assert oracle.metrics["investigation"]["mean_requery_rounds"] == pytest.approx(0.0)
     assert oracle.metrics["investigation"]["retrieval_latency_ms"] is not None
+    assert oracle.metrics["investigation"]["explanation_latency_ms"] is not None
+    assert oracle.metrics["investigation"]["p95_latency_ms"] is not None
     assert "sample_evidence_ids" in baseline.metrics["faithfulness"]
     assert stored.metrics["n_alerts"] == baseline.metrics["n_alerts"]
     assert stored.config["cohort_sha256"] == baseline.config["cohort_sha256"]
