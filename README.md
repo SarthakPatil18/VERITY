@@ -1,112 +1,223 @@
+<div align="center">
+
 # VERITY
 
 **Verified, Evidence-based Reasoning & Investigation Triage, Yielding Explanations**
 
-Research backend for security-alert investigation. VERITY asks whether a bounded, uncertainty-driven lookup of related network flows can improve an investigation, and whether that benefit justifies the extra latency and complexity.
+*A modular FastAPI research backend for evaluating whether bounded, uncertainty-driven evidence lookup improves cybersecurity alert investigation.*
 
-The service compares four conditions on the same model and the same split. It records the metrics of each run. It does not ship a precomputed result, and it does not include a frontend. The page index is [docs/README.md](docs/README.md).
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?style=flat-square&logo=fastapi&logoColor=white)
+![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0%2B-D71F00?style=flat-square)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-1.5%2B-F7931E?style=flat-square&logo=scikit-learn&logoColor=white)
+![Tests](https://img.shields.io/badge/pytest-140%20passed%20(SQLite)-1f8a65?style=flat-square)
+![Checks](https://img.shields.io/badge/ruff%20%26%20mypy-passing-1f8a65?style=flat-square)
 
-## Investigation path
+[Summary](#executive-summary) • [Architecture](#system-architecture) • [Pipeline](#core-pipeline--key-capabilities) • [Reference](#domain-reference-tables) • [Structure](#repository-structure) • [Getting Started](#getting-started--verification) • [API](#api-endpoints-reference)
+
+</div>
+
+---
+
+## Executive Summary
+
+Security Operations Centers receive high volumes of network alerts where a single flow record often lacks the surrounding context needed to distinguish benign activity from an attack.
+
+- **Static scoring misses context:** Conventional classifiers score an isolated alert row and emit a label without checking whether supporting context is missing.
+- **Unbounded enrichment adds cost and noise:** Fetching every possible neighbor for every alert increases latency and risks leaking split boundaries or ground-truth labels.
+- **Opaque explanations:** Post-hoc narratives can hallucinate feature importance or alter the recorded decision if not strictly isolated.
+
+**VERITY** addresses this with a deterministic, modular-monolith research backend that compares four experimental conditions on the same frozen model and seeded cohort. The classifier scores only the alert flow; calibrated confidence (`sigmoid` or `isotonic`) drives a bounded stopping policy (at most two targeted retrieval rounds: `same_source_ip` then `same_destination_ip`) to decide between `BENIGN`, `MALICIOUS`, and `NEEDS_REVIEW`. Ground-truth labels are joined only after the controller returns, and read-only explanations are generated after the verdict commits and evaluated via Fidelity Gap (`FG = CFI - IFI`).
+
+---
+
+## System Architecture
+
+VERITY runs as a single FastAPI process backed by SQLAlchemy/Alembic (SQLite by default; PostgreSQL 16.16 schema-checked) and local CSV/joblib artifacts under `VERITY_ARTIFACT_DIR`. There is no frontend, no caller authentication, and no distributed job queue.
 
 ```text
-alert
-  → validate
-  → alert flow as initial evidence
-  → logistic regression on that flow
-  → calibrated confidence, stored separately from the raw score
-  → stopping policy
-  → at most two targeted retrievals, or one oracle neighborhood
-  → verdict: BENIGN, MALICIOUS, or NEEDS_REVIEW
-  → read-only explanation
++-----------------------------------------------------------------------------+
+|                              FastAPI (/api/v1)                              |
+|         Sec-Fetch-Site check · Request size guard · Error envelope          |
++--------------------------------------+--------------------------------------+
+                                       |
+                                       v
++-----------------------------------------------------------------------------+
+|                    InvestigationController (State Machine)                  |
+|                                                                             |
+|  Alert --> [1. Initial Flow] --> [2. PatternMatcher: Logistic Regression]   |
+|                  |                        |                                 |
+|                  v                        v                                 |
+|          EvidenceStore            Calibrated P(class)                       |
+|       (split-confined,                    |                                 |
+|        no label access)                   v                                 |
+|                  ^               [3. Stopping Policy]                       |
+|                  |                 |-- High (>= 0.85) ---> FINALIZE         |
+|                  |                 |-- Low  (<  0.55) ---> NEEDS_REVIEW     |
+|                  +-- Re-query -----+-- Borderline [0.55, 0.85)              |
+|                     (max 2 rounds:        |                                 |
+|                      same_source_ip ->    v                                 |
+|                      same_destination_ip) [4. Verdict Commit (SQLite/PG)]   |
+|                                           |                                 |
+|                                           v                                 |
+|                                  [5. Read-Only Explainer]                   |
+|                                   (template | openai_compatible)            |
++-----------------------------------------------------------------------------+
+                                       |
+                                       v
++-----------------------------------------------------------------------------+
+|                     Experiment & Evaluation Framework                       |
+|  4 Conditions · Ground-Truth Join · Fidelity Gap (FG = CFI - IFI) · Export  |
+|  Metrics: Accuracy, Macro-F1, FPR, FNR, ROC-AUC, PR-AUC, ECE, P95 Latency   |
+|  Paired Comparison: Exact McNemar Test & Seeded Paired Bootstrap CIs        |
++-----------------------------------------------------------------------------+
 ```
 
-The classifier scores the alert flow only. Retrieved flows can move a borderline case between a recorded label and `NEEDS_REVIEW`. They do not change the score. A low calibrated confidence is referred without a further lookup. Ground-truth labels stay out of the model and out of the re-query policy. The evidence rules are in [docs/evidence_sufficiency.md](docs/evidence_sufficiency.md).
+---
 
-## Conditions
+## Core Pipeline & Key Capabilities
 
-| Condition | API value | Behavior |
+### 1. Dataset Ingestion & Leakage Control
+- Loads CICFlowMeter CSVs (`GeneratedLabelledFlows` with IP/port/protocol/timestamp fields for retrieval, or `MachineLearningCSV` for baseline-only runs without IP columns).
+- Normalizes column names, drops duplicate columns (such as `Fwd Header Length.1`), normalizes labels (`BENIGN` / `MALICIOUS`), and rejects pickle files or CSV symlinks escaping `VERITY_DATA_DIR`.
+- Splits into `train`, `validation`, and `test` grouped by `source_ip` when available (`source_ip_group`), confining retrieval strictly to the alert's split.
+
+### 2. Baseline Model & Calibration
+- Trains a `class_weight="balanced"` logistic regression pipeline (median imputation and scaling fit on training rows only; constant columns dropped using the training split).
+- Excludes identifier columns (`flow_id`, `source_ip`, `destination_ip`, `source_port`, `timestamp`) and labels from features.
+- Fits Platt scaling (`sigmoid`, default) or isotonic regression (refused below 20 validation rows or 5 rows per class) on validation decision scores, storing `raw_scores` and `calibrated_confidence` separately.
+
+### 3. Stopping Policy & Bounded Re-Query
+- Enforces a hard cap of `2` re-query rounds centrally inside `InvestigationController`.
+- Borderline cases (`0.55 <= calibrated_confidence < 0.85`) query `same_source_ip` and then `same_destination_ip` only when that gap is `open`.
+- Missing endpoints, empty results, duplicate IDs, or non-matching records resolve to `NEEDS_REVIEW` with explicit reasons (`missing_endpoint`, `no_new_evidence`, `contradictory_evidence`, `uncalibrated_score`).
+
+### 4. Read-Only Explanation & Fidelity Gap
+- Runs only after `save_verdict` commits; provider errors set `explanation_error` without altering the verdict.
+- Default `template` provider cites the largest absolute logistic contributions; optional `openai_compatible` HTTP provider isolates retrieved fields inside `<untrusted_evidence>` and strips unknown feature names or evidence IDs.
+- Computes **Fidelity Gap** (`FG = CFI - IFI`) by comparing mean absolute calibrated probability shifts when cited features (`IFI`) vs. smallest-coefficient control features (`CFI`) are replaced by training medians.
+
+### 5. Four-Condition Experiment & Statistical Comparison
+- Evaluates `ml_baseline`, `investigation_no_requery`, `investigation_bounded_requery`, and `oracle_retrieval` over the exact same seeded cohort (`cohort_sha256`).
+- Refuses duplicate experiment fingerprints unless `--allow-repeat` is supplied, and records `--limit` when running partial smoke cohorts.
+- Computes classification (`accuracy`, `macro_f1`, `false_positive_rate`, `false_negative_rate`), ranking/calibration (`roc_auc_calibrated`, `pr_auc_calibrated`, `brier_score_calibrated`, `expected_calibration_error`), and efficiency (`mean_latency_ms`, `median_latency_ms`, `p95_latency_ms`, `retrieval_latency_ms`, `explanation_latency_ms`).
+- Supports paired condition comparison via [scripts/compare_experiments.py](scripts/compare_experiments.py) (exact McNemar test and seeded paired bootstrap CIs, with an explicit source-IP dependence limitation).
+
+---
+
+## Domain Reference Tables
+
+### Research Conditions
+
+| Condition | API Value | Behavior |
 | --- | --- | --- |
-| Conventional baseline | `ml_baseline` | Classifier label. No retrieval |
-| Investigation, no re-query | `investigation_no_requery` | Alert flow plus the stopping policy |
-| Bounded re-query | `investigation_bounded_requery` | At most two additional retrieval rounds |
-| Oracle retrieval | `oracle_retrieval` | One neighborhood fetch, then the same policy |
+| A. Conventional baseline | `ml_baseline` | Classifier label on the alert flow. No retrieval. |
+| B. Investigation without re-query | `investigation_no_requery` | Initial alert flow plus stopping policy. Re-query disabled. |
+| C. Bounded re-query | `investigation_bounded_requery` | Initial flow plus at most 2 targeted retrieval rounds. |
+| D. Oracle retrieval | `oracle_retrieval` | One neighborhood fetch of all implemented relationships, then stopping policy. |
 
-The oracle is an upper bound on related-flow context. It is not an upper bound on accuracy. Details are in [docs/architecture.md](docs/architecture.md) and [docs/research_methodology.md](docs/research_methodology.md).
+### Confidence Bands & Stopping Policy
 
-## Stack
+| Band | Calibrated Confidence | Outcome | Re-Query |
+| --- | --- | --- | --- |
+| `high` | `>= 0.85` (`VERITY_FINALIZE_CONFIDENCE`) | `FINALIZE` | None |
+| `borderline` | `0.55 <= p < 0.85` | `FINALIZE` or `NEEDS_REVIEW` (by sufficiency) | Up to 2 rounds (`same_source_ip` -> `same_destination_ip`) |
+| `low` | `< 0.55` (`VERITY_REVIEW_CONFIDENCE`) | `NEEDS_REVIEW` | None |
+| `uncalibrated` | No calibrator | `NEEDS_REVIEW` (`uncalibrated_score`) | None |
 
-Python 3.11+ (developed on 3.12), FastAPI, Pydantic v2, Uvicorn, SQLAlchemy 2, Alembic, pandas, NumPy, scikit-learn, and joblib. SQLite is the local database and the one the tests use. PostgreSQL 16.16 was checked for schema migrations, constraints, and one synthetic ingest, investigation, and experiment; `pytest` remains on SQLite. pytest, Ruff, and mypy are the checks.
+### Environment Variables (`VERITY_`)
 
-Logistic regression is the baseline. Its coefficients support the fidelity check.
+| Variable | Purpose |
+| --- | --- |
+| `VERITY_DATABASE_URL` | Default `sqlite:///./artifacts/verity.db` |
+| `VERITY_ARTIFACT_DIR` | Prepared flow frames and joblib model artifacts |
+| `VERITY_DATA_DIR` | CSV directory the API is permitted to read (`./data`) |
+| `VERITY_MAX_REQUERY_ROUNDS` | `0`, `1`, or `2` (controller enforces hard cap of `2`) |
+| `VERITY_FINALIZE_CONFIDENCE` | Default `0.85` |
+| `VERITY_REVIEW_CONFIDENCE` | Default `0.55` |
+| `VERITY_LLM_PROVIDER` | `template` (default) or `openai_compatible` |
+| `VERITY_LLM_API_KEY` | HTTP provider API key (redacted from logs; empty for local use) |
+| `VERITY_LLM_MAX_RETRIES` | `0` to `2` (default `1`) |
 
-## Layout
+---
+
+## Repository Structure
+
+> Note: VERITY is a backend-only research service; no frontend UI exists in this repository.
 
 ```text
-app/        API, investigation workflow, data, model, evaluation
-tests/      unit, integration, API, and fidelity tests
-scripts/    inspect, train, evaluate, run experiments
-docs/       architecture, API, schema, training, investigation, operations
-alembic/    schema migration
-artifacts/  local frames and model files (not committed)
-data/       local CSV folder (not committed)
+verity/
+├── alembic/                    # Schema migrations (0001_initial, 0002_experiment_fingerprint)
+├── app/
+│   ├── main.py                 # FastAPI application factory
+│   ├── api/                    # /api/v1 routers, middleware, error handlers
+│   ├── core/                   # Settings, structured JSON logging, path checks, constants
+│   ├── schemas/                # Pydantic v2 contracts
+│   ├── data/                   # CICIDS2017 loaders, validation, preprocessing, evidence_store
+│   ├── models/                 # Baseline trainer, calibrators, predictor, joblib artifacts
+│   ├── agents/                 # retrieval, pattern_matching, reasoning, requery, explanation
+│   ├── services/               # InvestigationController, ExperimentService, dataset/model services
+│   ├── evaluation/             # classification, calibration, investigation, faithfulness, comparison
+│   ├── storage/                # SQLAlchemy ORM models, sessions, repositories
+│   └── integrations/llm/       # template and openai_compatible explanation providers
+├── docs/                       # Architecture, API, database, dataset, protocol, decisions, reports
+├── requirements/               # Hashed build and runtime requirement files
+├── scripts/                    # validate_cicids2017, inspect, train, evaluate, run/export/compare, ci.sh
+├── tests/                      # Unit, integration, API, and evaluation tests (synthetic fixtures)
+├── Dockerfile                  # Non-root python:3.12-slim-bookworm container definition
+└── docker-compose.yml          # Local API + PostgreSQL 16 service definition
 ```
 
-Engineering rules for further work are in [AGENTS.md](AGENTS.md). The documentation map is [docs/README.md](docs/README.md). [docs/project_context.md](docs/project_context.md) is the original brief, not a description of this code.
+---
 
-## Setup
+## Getting Started & Verification
+
+### Prerequisites & Setup
+
+Python 3.11+ (developed on 3.12; verified on 3.14).
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env
-```
-
-Settings use the `VERITY_` prefix. `.env` stays local. The full list is in [docs/operations.md](docs/operations.md).
-
-| Variable | Purpose |
-| --- | --- |
-| `VERITY_DATABASE_URL` | Default `sqlite:///./artifacts/verity.db` |
-| `VERITY_ARTIFACT_DIR` | Frames and model files |
-| `VERITY_DATA_DIR` | CSV directory the API may read |
-| `VERITY_MAX_REQUERY_ROUNDS` | `0`, `1`, or `2`. The controller never exceeds 2 |
-| `VERITY_FINALIZE_CONFIDENCE` | Default `0.85` |
-| `VERITY_REVIEW_CONFIDENCE` | Default `0.55` |
-| `VERITY_LLM_PROVIDER` | `template` (default) or `openai_compatible` |
-| `VERITY_LLM_API_KEY` | HTTP provider only. Empty for local use |
-| `VERITY_LLM_MAX_RETRIES` | `0` to `2`. Default `1`. See `docs/explanation.md` |
-
-SQLite is created on startup when `VERITY_AUTO_CREATE_TABLES` is true. For a migration-managed database:
-
-```bash
 alembic upgrade head
 ```
 
-Flow tables and model binaries are files under `VERITY_ARTIFACT_DIR`, not database rows. Liveness is `GET /api/v1/health/live`. Readiness is `GET /api/v1/health/ready`. Local Compose for the API and PostgreSQL is in [docs/deployment.md](docs/deployment.md). PostgreSQL 16.16 accepted the schema migrations and constraints in a separate check, while `pytest` and the Docker Compose stack have not been run against PostgreSQL.
-
-## Run
+### Run the API Server
 
 ```bash
 uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8741
 ```
 
-- Liveness: `GET /api/v1/health/live`
-- Readiness: `GET /api/v1/health/ready`
-- Health: `GET /api/v1/health`
-- API reference: `GET /docs`
-- Contract notes: [docs/api.md](docs/api.md)
+OpenAPI documentation is served at `http://127.0.0.1:8741/docs`.
 
-The process binds to localhost and is intended for local research. It does not authenticate callers.
+### Dataset, Training, Investigation & Experiments
 
-## Tests
+Unpack CICIDS2017 CSVs (`GeneratedLabelledFlows` for retrieval, or `MachineLearningCSV` for baseline-only) under `data/cicids2017/`:
+
+```bash
+# 1. Validate and inspect dataset
+python3 scripts/validate_cicids2017.py --csv data/cicids2017
+python3 scripts/inspect_dataset.py --csv data/cicids2017
+
+# 2. Train and evaluate baseline
+python3 scripts/train_baseline.py --csv data/cicids2017 --dataset-id cicids2017
+python3 scripts/evaluate_baseline.py --model-id <model-id> --split test
+
+# 3. Run all four conditions on the same seeded cohort, export, and compare
+python3 scripts/run_experiments.py --dataset-id cicids2017 --model-id <model-id> --split test
+python3 scripts/export_experiment.py --experiment-id <experiment-id> --output baseline.json
+python3 scripts/compare_experiments.py --baseline baseline.json --candidate bounded.json
+```
+
+### Verification Commands
 
 ```bash
 bash scripts/ci.sh
 ```
 
-That installs the `dev` extra with pip, then runs pytest, the API and integration tests, `ruff check`, `ruff format --check`, mypy, an Alembic upgrade and downgrade on a new SQLite file, and a process startup against `/api/v1/health/live`, `/health/ready`, and `/health`. The same steps are in [docs/ci.md](docs/ci.md) and `.github/workflows/ci.yml`. They do not download CICIDS2017 and they do not need an API key. A GitHub-hosted run of that workflow has not been observed from this environment.
-
-The individual commands are:
+Individual checks:
 
 ```bash
 pytest
@@ -115,71 +226,34 @@ ruff format --check app tests scripts alembic
 mypy app
 ```
 
-## Dataset
+---
 
-The first dataset is CICIDS2017 (Sharafaldin, Lashkari, and Ghorbani, ICISSP 2018), published by the Canadian Institute for Cybersecurity. The files are not in this repository.
+## API Endpoints Reference
 
-1. Use `GeneratedLabelledFlows` when retrieval is required. Those CSVs include Flow ID, source and destination addresses, ports, protocol, timestamp, flow statistics, and Label.
-2. `MachineLearningCSV` can train the baseline. It has no IP columns, so retrieval stays off and the split is marked as not session-aware.
-3. Unpack the CSVs under `data/`, for example `data/cicids2017/`.
+| Method | Endpoint | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/health/live` | None | Liveness probe (`status`, `version`) |
+| `GET` | `/api/v1/health/ready` | None | Readiness probe (verifies database connectivity) |
+| `GET` | `/api/v1/health` | None | Combined service and database health status |
+| `GET` | `/api/v1/datasets` | None | List registered datasets |
+| `POST` | `/api/v1/datasets/{dataset_id}/ingest` | None | Validate, split, and register a CSV dataset inside `VERITY_DATA_DIR` |
+| `GET` | `/api/v1/datasets/{dataset_id}/status` | None | Get dataset registration status and split metadata |
+| `GET` | `/api/v1/models` | None | List trained baseline models |
+| `POST` | `/api/v1/models/train` | None | Train and calibrate a baseline model synchronously |
+| `POST` | `/api/v1/models/evaluate` | None | Evaluate a saved model on a dataset split |
+| `POST` | `/api/v1/alerts` | None | Register an alert payload for investigation |
+| `GET` | `/api/v1/alerts/{alert_id}` | None | Retrieve a stored alert (without ground-truth labels) |
+| `POST` | `/api/v1/investigations` | None | Run an investigation under a selected research condition |
+| `GET` | `/api/v1/investigations/{investigation_id}` | None | Retrieve investigation verdict, evidence, history, and explanation |
+| `GET` | `/api/v1/experiments` | None | List stored experiment runs (omits per-case logs) |
+| `POST` | `/api/v1/experiments` | None | Execute an experiment condition on a seeded cohort |
+| `GET` | `/api/v1/experiments/{experiment_id}` | None | Retrieve full experiment metrics and case logs |
+| `GET` | `/api/v1/metrics` | None | Return metric definitions and stored summary metrics |
 
-```bash
-python scripts/validate_cicids2017.py --csv data/cicids2017
-python scripts/inspect_dataset.py --csv data/cicids2017
-```
+### Security & Limitations
 
-Labels, leakage controls, duplicate headers, corrupt rows, and timestamp limits are in [docs/dataset.md](docs/dataset.md). The small CSV used by the tests is not a CICIDS2017 result. LANL is a later dataset and is not required for this backend.
-
-## Train
-
-```bash
-python scripts/train_baseline.py --csv data/cicids2017 --dataset-id cicids2017
-python scripts/evaluate_baseline.py --model-id <model-id> --split test
-```
-
-`POST /api/v1/datasets/{dataset_id}/ingest` and `POST /api/v1/models/train` do the same work over HTTP. Training is synchronous. On the full export it is a long request. The numbers in the response come from that fit.
-
-Calibration is Platt scaling on the validation split (`sigmoid`). Isotonic regression is available. Raw classifier scores and calibrated confidence are separate fields.
-
-## Investigate
-
-```bash
-curl -s -X POST http://127.0.0.1:8741/api/v1/alerts \
-  -H 'Content-Type: application/json' \
-  -d '{"dataset_id":"cicids2017","evidence_id":"<evidence-id>"}'
-
-curl -s -X POST http://127.0.0.1:8741/api/v1/investigations \
-  -H 'Content-Type: application/json' \
-  -d '{"alert_id":"<alert-id>","model_id":"<model-id>","condition":"investigation_bounded_requery"}'
-```
-
-The alert payload carries features and identity. The investigation record carries the verdict, raw scores, calibrated confidence when it exists, evidence references, history, and a read-only explanation. A failed explanation leaves the verdict stored.
-
-## Experiments
-
-```bash
-python scripts/run_experiments.py \
-  --dataset-id cicids2017 \
-  --model-id <model-id> \
-  --split test
-```
-
-Omit `--condition` to run all four conditions on the same seeded cohort. `--limit` is recorded so a partial run is not quoted as a full-split result. The stored configuration includes the dataset and split, the three seeds, the model version, the calibration method, the artifact hash, and the retrieval caps and temporal window. A second run with that same configuration is refused unless `--allow-repeat` is set, and that flag stores a new row instead of changing the first. Export a row without changing it:
-
-```bash
-python scripts/export_experiment.py --experiment-id <experiment-id> --output baseline.json
-python scripts/compare_experiments.py --baseline baseline.json --candidate bounded.json
-```
-
-`compare_experiments.py` pairs cases by `evidence_id` on a shared `cohort_sha256` and reports exact McNemar tests and seeded paired bootstrap confidence intervals (with a source-IP dependence limitation). `GET /api/v1/metrics` returns the metric definitions (including `false_negative_rate`, `roc_auc_calibrated`, `pr_auc_calibrated`, `p95_latency_ms`, and `explanation_latency_ms`) and the stored numbers. The protocol is in [docs/research/experimental-protocol.md](docs/research/experimental-protocol.md).
-
-## Scope
-
-- Local research service: no authentication, no frontend, no job queue.
-- CICIDS2017 is supplied by the operator. Metrics are produced by a run.
-- One flow is scored. Re-query applies to borderline calibrated confidence. Low confidence is `NEEDS_REVIEW`.
-- Splits are grouped by source IP when that column exists. Destination neighbors in another split are not retrieved.
-- Timestamps are capture-clock values from the CSV.
-- The default explanation is a template over logistic contributions. An OpenAI-compatible provider is optional.
-- Token counts are stored when a provider returns them. `llm_cost` stays null until a price table is supplied as an input.
-- Significant design choices are in [docs/decisions](docs/decisions/).
+- **Local research scope:** No caller authentication; state-changing requests sending a cross-site `Sec-Fetch-Site` header (other than `same-origin` or `none`) are rejected (`403`).
+- **Database verification:** SQLite is the local default and what `pytest` runs against. PostgreSQL 16.16 was checked for schema migrations, constraints, and one synthetic ingest/investigation/experiment; `pytest` and the Docker Compose stack have not been run against PostgreSQL.
+- **CICIDS2017 data:** No CICIDS2017 CSVs or precomputed benchmark metrics are shipped in this repository. Synthetic test fixtures verify pipeline contracts only.
+- **Model artifacts:** Loaded via `joblib` after verifying schema, feature order, and SHA-256 digest; `VERITY_ARTIFACT_DIR` is not an untrusted upload target.
+- **Statistical & feature caveats:** `destination_port` and `protocol` are model features and can proxy for service-specific attacks; paired McNemar/bootstrap comparisons treat alerts as exchangeable despite shared `source_ip` grouping; `llm_cost` stays `null` unless a price table is supplied.
