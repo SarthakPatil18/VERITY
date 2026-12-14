@@ -23,11 +23,11 @@ One process. HTTP handlers validate and delegate. The investigation policy is no
 | `app/agents/explanation/` | Drops feature names and evidence ids the provider was not allowed to cite |
 | `app/services/investigation_controller.py` | State machine, round cap, verdict commit, then explanation |
 | `app/services/experiment_service.py` | Cohort, four conditions, and the ground-truth join after the controller returns |
-| `app/evaluation/` | Classification, calibration, investigation cost, and the fidelity gap |
+| `app/evaluation/` | Classification, calibration, investigation cost, fidelity gap, and paired statistical comparison |
 | `app/storage/` | SQLAlchemy models, sessions, repositories |
 | `app/integrations/llm/` | Template provider and the optional HTTP provider |
-| `scripts/` | Inspect, train, evaluate, run experiments, and `scripts/ci.sh` |
-| `alembic/` | Revision `0001_initial` |
+| `scripts/` | Inspect, train, evaluate, run/export/compare experiments, validate CICIDS2017, and `scripts/ci.sh` |
+| `alembic/` | Revisions `0001_initial` and `0002_experiment_fingerprint` |
 | `tests/` | Synthetic fixtures. They do not need the published CSVs |
 
 A repository method commits its own change. An explanation failure after the verdict commit does not remove the verdict.
