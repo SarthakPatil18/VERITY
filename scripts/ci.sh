@@ -11,7 +11,13 @@ if [[ -x "$ROOT/.venv/bin/python" ]]; then
   export PATH="$ROOT/.venv/bin:$PATH"
 fi
 
-python -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else "Python 3.11 or newer is required, got " + sys.version)'
+PYTHON_BIN="${PYTHON_BIN:-$(command -v python || command -v python3 || true)}"
+if [[ -z "$PYTHON_BIN" ]]; then
+  echo "python or python3 is required" >&2
+  exit 1
+fi
+
+"$PYTHON_BIN" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else "Python 3.11 or newer is required, got " + sys.version)'
 
 export VERITY_ENVIRONMENT=local
 export VERITY_LOG_LEVEL=WARNING
@@ -25,33 +31,33 @@ export VERITY_HOST=127.0.0.1
 
 run_install() {
   echo "== pip install -e .[dev] =="
-  python -m pip install --upgrade pip
-  python -m pip install -e ".[dev]"
+  "$PYTHON_BIN" -m pip install --upgrade pip
+  "$PYTHON_BIN" -m pip install -e ".[dev]"
 }
 
 run_pytest() {
   echo "== pytest =="
-  python -m pytest --tb=short
+  "$PYTHON_BIN" -m pytest --tb=short
 }
 
 run_api() {
   echo "== API and integration tests =="
-  python -m pytest --tb=short tests/api tests/integration
+  "$PYTHON_BIN" -m pytest --tb=short tests/api tests/integration
 }
 
 run_ruff() {
   echo "== ruff check app tests scripts alembic =="
-  python -m ruff check app tests scripts alembic
+  "$PYTHON_BIN" -m ruff check app tests scripts alembic
 }
 
 run_format() {
   echo "== ruff format --check app tests scripts alembic =="
-  python -m ruff format --check app tests scripts alembic
+  "$PYTHON_BIN" -m ruff format --check app tests scripts alembic
 }
 
 run_mypy() {
   echo "== mypy app =="
-  python -m mypy app
+  "$PYTHON_BIN" -m mypy app
 }
 
 _prepare_work() {
@@ -64,7 +70,7 @@ _prepare_work() {
 
 _assert_tables() {
   local present="$1"
-  python - "$present" <<'PY'
+  "$PYTHON_BIN" - "$present" <<'PY'
 import os
 import sqlite3
 import sys
@@ -102,7 +108,7 @@ _assert_revision() {
   local revision="$1"
   local present="$2"
   local current
-  current="$(python -m alembic current 2>/dev/null || true)"
+  current="$("$PYTHON_BIN" -m alembic current 2>/dev/null || true)"
   if [[ "$present" == yes ]]; then
     if [[ "$current" != *"$revision"* ]]; then
       echo "database revision is not ${revision}: ${current:-empty}" >&2
@@ -120,18 +126,18 @@ run_migrations() {
   work="$(mktemp -d)"
   _prepare_work "$work"
   export VERITY_DATABASE_URL="sqlite:///${work}/migrate.db"
-  head_rev="$(python -m alembic heads | awk 'NR==1 {print $1}')"
+  head_rev="$("$PYTHON_BIN" -m alembic heads | awk 'NR==1 {print $1}')"
   if [[ -z "$head_rev" ]]; then
     echo "alembic heads produced no revision" >&2
     exit 1
   fi
-  python -m alembic upgrade head
+  "$PYTHON_BIN" -m alembic upgrade head
   _assert_tables yes
   _assert_revision "$head_rev" yes
-  python -m alembic downgrade base
+  "$PYTHON_BIN" -m alembic downgrade base
   _assert_tables no
   _assert_revision "$head_rev" no
-  python -m alembic upgrade head
+  "$PYTHON_BIN" -m alembic upgrade head
   _assert_tables yes
   _assert_revision "$head_rev" yes
   rm -rf "$work"
@@ -157,12 +163,12 @@ run_startup() {
   }
   trap cleanup_server EXIT
 
-  python -m alembic upgrade head
-  python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port "$port" \
+  "$PYTHON_BIN" -m alembic upgrade head
+  "$PYTHON_BIN" -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port "$port" \
     >"${work}/server.log" 2>&1 &
   pid=$!
 
-  if ! python - <<'PY'
+  if ! "$PYTHON_BIN" - <<'PY'
 import json
 import os
 import time
