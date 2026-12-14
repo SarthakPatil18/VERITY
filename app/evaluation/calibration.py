@@ -28,7 +28,9 @@ def calibration_report(
         "method": method,
         "brier_score_calibrated": float(brier_score_loss(y_true, calibrated)),
         "brier_score_uncalibrated": float(brier_score_loss(y_true, uncalibrated)),
-        "roc_auc_calibrated": float(roc_auc_score(y_true, calibrated)) if has_both_classes else None,
+        "roc_auc_calibrated": float(roc_auc_score(y_true, calibrated))
+        if has_both_classes
+        else None,
         "roc_auc_uncalibrated": (
             float(roc_auc_score(y_true, uncalibrated)) if has_both_classes else None
         ),
