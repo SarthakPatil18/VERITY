@@ -145,9 +145,17 @@ def test_metric_helpers_are_computed() -> None:
         np.array(["MALICIOUS", "MALICIOUS", "BENIGN"]),
     )
     assert report["false_positive_rate"] == pytest.approx(0.5)
+    assert report["false_negative_rate"] == pytest.approx(0.0)
     assert report["support"]["BENIGN"] == 2
     calibration = calibration_report(
         np.array([0, 1, 1]), np.array([0.2, 0.8, 0.9]), np.array([0.4, 0.6, 0.7]), "sigmoid"
     )
     assert 0.0 <= calibration["brier_score_calibrated"] <= 1.0
+    assert calibration["roc_auc_calibrated"] == pytest.approx(1.0)
+    assert calibration["pr_auc_calibrated"] == pytest.approx(1.0)
     assert "not a calibrated" in calibration["note"]
+    single_class = calibration_report(
+        np.array([1, 1]), np.array([0.8, 0.9]), np.array([0.6, 0.7]), "sigmoid"
+    )
+    assert single_class["roc_auc_calibrated"] is None
+    assert single_class["pr_auc_calibrated"] is None

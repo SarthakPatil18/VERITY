@@ -28,6 +28,7 @@ def classification_report(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
     benign_support = int(true_negative + false_positive)
     malicious_support = int(false_negative + true_positive)
     false_positive_rate = (float(false_positive) / benign_support) if benign_support else None
+    false_negative_rate = (float(false_negative) / malicious_support) if malicious_support else None
     precision = precision_score(y_true, y_pred, labels=LABELS, average=None, zero_division=0)
     recall = recall_score(y_true, y_pred, labels=LABELS, average=None, zero_division=0)
     f1 = f1_score(y_true, y_pred, labels=LABELS, average=None, zero_division=0)
@@ -59,6 +60,7 @@ def classification_report(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
         "per_class_f1": {label: per_class[label]["f1"] for label in LABELS},
         "per_class": per_class,
         "false_positive_rate": false_positive_rate,
+        "false_negative_rate": false_negative_rate,
         "support": {
             BENIGN_LABEL: benign_support,
             MALICIOUS_LABEL: malicious_support,

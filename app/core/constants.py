@@ -197,6 +197,9 @@ METRIC_DEFINITIONS = {
     "malicious_precision": "Precision with MALICIOUS as the positive class.",
     "malicious_recall": "Recall with MALICIOUS as the positive class.",
     "false_positive_rate": "False MALICIOUS predictions divided by the number of BENIGN cases.",
+    "false_negative_rate": "False BENIGN predictions divided by the number of MALICIOUS cases.",
+    "roc_auc_calibrated": "Area under the ROC curve using calibrated P(MALICIOUS), when both classes are present.",
+    "pr_auc_calibrated": "Average precision (PR-AUC) using calibrated P(MALICIOUS), when both classes are present.",
     "brier_score_calibrated": "Mean squared error of calibrated P(MALICIOUS). Lower is better.",
     "per_class": (
         "Precision, recall, F1, and support for BENIGN and for MALICIOUS. "

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
-from sklearn.metrics import brier_score_loss
+from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
 
 
 def calibration_report(
@@ -23,10 +23,21 @@ def calibration_report(
     calibrated = np.clip(calibrated, 0.0, 1.0)
     uncalibrated = np.clip(uncalibrated, 0.0, 1.0)
     bins = reliability_bins(y_true, calibrated, n_bins)
+    has_both_classes = int(np.unique(y_true).size) == 2
     return {
         "method": method,
         "brier_score_calibrated": float(brier_score_loss(y_true, calibrated)),
         "brier_score_uncalibrated": float(brier_score_loss(y_true, uncalibrated)),
+        "roc_auc_calibrated": float(roc_auc_score(y_true, calibrated)) if has_both_classes else None,
+        "roc_auc_uncalibrated": (
+            float(roc_auc_score(y_true, uncalibrated)) if has_both_classes else None
+        ),
+        "pr_auc_calibrated": (
+            float(average_precision_score(y_true, calibrated)) if has_both_classes else None
+        ),
+        "pr_auc_uncalibrated": (
+            float(average_precision_score(y_true, uncalibrated)) if has_both_classes else None
+        ),
         "expected_calibration_error": expected_calibration_error(y_true, calibrated, n_bins),
         "reliability_bins": bins,
         "note": (
