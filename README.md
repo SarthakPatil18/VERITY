@@ -35,7 +35,7 @@ The oracle is an upper bound on related-flow context. It is not an upper bound o
 
 ## Stack
 
-Python 3.11+ (developed on 3.12), FastAPI, Pydantic v2, Uvicorn, SQLAlchemy 2, Alembic, pandas, NumPy, scikit-learn, and joblib. SQLite is the local database and the one the tests use. A PostgreSQL URL is accepted by the settings and has not been executed in this workspace. pytest, Ruff, and mypy are the checks.
+Python 3.11+ (developed on 3.12), FastAPI, Pydantic v2, Uvicorn, SQLAlchemy 2, Alembic, pandas, NumPy, scikit-learn, and joblib. SQLite is the local database and the one the tests use. PostgreSQL 16.16 was checked for schema migrations, constraints, and one synthetic ingest, investigation, and experiment; `pytest` remains on SQLite. pytest, Ruff, and mypy are the checks.
 
 Logistic regression is the baseline. Its coefficients support the fidelity check.
 
@@ -82,7 +82,7 @@ SQLite is created on startup when `VERITY_AUTO_CREATE_TABLES` is true. For a mig
 alembic upgrade head
 ```
 
-Flow tables and model binaries are files under `VERITY_ARTIFACT_DIR`, not database rows. Liveness is `GET /api/v1/health/live`. Readiness is `GET /api/v1/health/ready`. Local Compose for the API and PostgreSQL is in [docs/deployment.md](docs/deployment.md). PostgreSQL itself has not been executed in this workspace.
+Flow tables and model binaries are files under `VERITY_ARTIFACT_DIR`, not database rows. Liveness is `GET /api/v1/health/live`. Readiness is `GET /api/v1/health/ready`. Local Compose for the API and PostgreSQL is in [docs/deployment.md](docs/deployment.md). PostgreSQL 16.16 accepted the schema migrations and constraints in a separate check, while `pytest` and the Docker Compose stack have not been run against PostgreSQL.
 
 ## Run
 

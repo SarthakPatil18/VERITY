@@ -113,7 +113,7 @@ SQLite is created as a file at `VERITY_DATABASE_URL` when that path's directory 
 
 Frames and models still need `VERITY_ARTIFACT_DIR` on disk. Back up that directory with the SQLite file. Deleting the directory leaves rows that point at missing files (`model_not_ready` on the next load).
 
-PostgreSQL is not verified here. [deployment.md](deployment.md) describes a Compose file and the unchecked command. Do not report that engine as tested until `alembic upgrade head` and `pytest` have been run against it.
+PostgreSQL 16.16 was checked for schema migrations, constraints, and one synthetic ingest, investigation, and experiment, while `pytest` remains on SQLite. [deployment.md](deployment.md) describes a Compose file that has not been built or run. Do not report the full suite or container stack as tested on PostgreSQL until `pytest` and Compose have been run against it.
 
 ## Troubleshooting
 
@@ -139,7 +139,7 @@ PostgreSQL is not verified here. [deployment.md](deployment.md) describes a Comp
 - No authentication, no frontend, and no job queue. Ingest and training run inside the request.
 - No CICIDS2017 files are shipped, and no CICIDS2017 metric is shipped. A number in an experiment row belongs to that run.
 - A run that shows no accuracy difference across conditions is a valid result. The score is the alert flow in every condition. The oracle is a bound on retrieved context, not on accuracy.
-- PostgreSQL has not been executed in this workspace.
+- PostgreSQL 16.16 was checked for schema migrations, constraints, and one synthetic run, but `pytest` remains on SQLite and no production load test was run.
 - Destination port and protocol are features. Destination port can proxy for services used by particular attacks.
 - Timestamps are naive capture-clock values. They are not verified UTC.
 - The default explanation is a template over logistic contributions. A negative fidelity gap on that template checks the implementation. It is not a measured claim that a language-model explanation is faithful.
