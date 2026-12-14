@@ -124,6 +124,7 @@ The first dataset is CICIDS2017 (Sharafaldin, Lashkari, and Ghorbani, ICISSP 201
 3. Unpack the CSVs under `data/`, for example `data/cicids2017/`.
 
 ```bash
+python scripts/validate_cicids2017.py --csv data/cicids2017
 python scripts/inspect_dataset.py --csv data/cicids2017
 ```
 
@@ -166,10 +167,11 @@ python scripts/run_experiments.py \
 Omit `--condition` to run all four conditions on the same seeded cohort. `--limit` is recorded so a partial run is not quoted as a full-split result. The stored configuration includes the dataset and split, the three seeds, the model version, the calibration method, the artifact hash, and the retrieval caps and temporal window. A second run with that same configuration is refused unless `--allow-repeat` is set, and that flag stores a new row instead of changing the first. Export a row without changing it:
 
 ```bash
-python scripts/export_experiment.py --experiment-id <experiment-id>
+python scripts/export_experiment.py --experiment-id <experiment-id> --output baseline.json
+python scripts/compare_experiments.py --baseline baseline.json --candidate bounded.json
 ```
 
-`GET /api/v1/metrics` returns the metric definitions and the stored numbers. The protocol is in [docs/research/experimental-protocol.md](docs/research/experimental-protocol.md).
+`compare_experiments.py` pairs cases by `evidence_id` on a shared `cohort_sha256` and reports exact McNemar tests and seeded paired bootstrap confidence intervals (with a source-IP dependence limitation). `GET /api/v1/metrics` returns the metric definitions (including `false_negative_rate`, `roc_auc_calibrated`, `pr_auc_calibrated`, `p95_latency_ms`, and `explanation_latency_ms`) and the stored numbers. The protocol is in [docs/research/experimental-protocol.md](docs/research/experimental-protocol.md).
 
 ## Scope
 
