@@ -219,5 +219,9 @@ METRIC_DEFINITIONS = {
         "Fraction of cases whose verdict equals the ground-truth class. "
         "NEEDS_REVIEW never matches and is counted incorrect."
     ),
+    "p95_latency_ms": "95th percentile of per-investigation duration in milliseconds.",
+    "explanation_latency_ms": (
+        "Total time spent generating explanations in milliseconds, tracked separately from retrieval."
+    ),
     "fidelity_gap": FIDELITY_GAP_FORMULA,
 }
