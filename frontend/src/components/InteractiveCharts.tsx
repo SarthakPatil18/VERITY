@@ -448,6 +448,7 @@ export const CalibrationReliabilityChart: React.FC<{
   points: { bin: number; empirical: number; count: number }[];
 }> = ({ points }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
   const w = 360;
   const h = 210;
   const pad = 34;
@@ -463,9 +464,34 @@ export const CalibrationReliabilityChart: React.FC<{
     )
     .join(' ');
 
+  const activeIdx = hoverIdx ?? pinnedIdx ?? Math.floor(points.length / 2);
+  const activePoint = points[activeIdx] || points[0];
+
   return (
     <div>
       <svg viewBox={`0 0 ${w} ${h}`} className="w-full">
+        {[0, 0.5, 1].map((t) => (
+          <g key={t}>
+            <line
+              x1={pad}
+              y1={yFor(t)}
+              x2={pad + pw}
+              y2={yFor(t)}
+              stroke="#383137"
+              strokeDasharray="2 3"
+              strokeOpacity="0.6"
+            />
+            <text
+              x={pad - 6}
+              y={yFor(t) + 3}
+              textAnchor="end"
+              className="fill-[#77716F] font-mono text-[9px]"
+            >
+              {t.toFixed(1)}
+            </text>
+          </g>
+        ))}
+
         <line
           x1={pad}
           y1={pad + ph}
@@ -480,14 +506,16 @@ export const CalibrationReliabilityChart: React.FC<{
         <path d={linePath} fill="none" stroke="#A85D35" strokeWidth="2.2" />
 
         {points.map((p, i) => {
-          const isH = hoverIdx === i;
+          const isH = activeIdx === i;
           return (
             <g
               key={p.bin}
               className="cursor-pointer"
               onMouseEnter={() => setHoverIdx(i)}
               onMouseLeave={() => setHoverIdx(null)}
+              onClick={() => setPinnedIdx(pinnedIdx === i ? null : i)}
             >
+              <circle cx={xFor(p.bin)} cy={yFor(p.empirical)} r={12} fill="transparent" />
               <circle
                 cx={xFor(p.bin)}
                 cy={yFor(p.empirical)}
@@ -501,13 +529,18 @@ export const CalibrationReliabilityChart: React.FC<{
         })}
 
         <text x={w / 2} y={h - 6} textAnchor="middle" className="fill-[#77716F] font-mono text-[10px]">
-          Mean Predicted Probability
+          Mean Predicted Probability (hover or click bin)
         </text>
       </svg>
 
-      {hoverIdx !== null && (
-        <div className="mt-1 rounded border border-[#383137] bg-[#171519] px-2.5 py-1 font-mono text-[11px] text-[#E8E1DA]">
-          Bin {points[hoverIdx].bin.toFixed(1)}: Empirical {points[hoverIdx].empirical.toFixed(2)} (n={points[hoverIdx].count})
+      {activePoint && (
+        <div className="mt-1 flex items-center justify-between rounded border border-[#383137] bg-[#171519] px-2.5 py-1 font-mono text-[11px] text-[#E8E1DA]">
+          <span>
+            Bin {activePoint.bin.toFixed(1)} → Empirical {activePoint.empirical.toFixed(2)}
+          </span>
+          <span className="text-[#A69B96]">
+            Δ {Math.abs(activePoint.bin - activePoint.empirical).toFixed(3)} · n={activePoint.count}
+          </span>
         </div>
       )}
     </div>
@@ -519,6 +552,7 @@ export const FidelityCurvesChart: React.FC<{
   points: { k: number; insertion: number; deletion: number }[];
 }> = ({ points }) => {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
   const w = 360;
   const h = 210;
   const pad = 34;
@@ -536,32 +570,76 @@ export const FidelityCurvesChart: React.FC<{
     .map((p, i) => `${i === 0 ? 'M' : 'L'} ${xFor(p.k).toFixed(1)} ${yFor(p.deletion).toFixed(1)}`)
     .join(' ');
 
+  const activeIdx = hoverIdx ?? pinnedIdx ?? Math.min(2, points.length - 1);
+  const activePoint = points[activeIdx] || points[0];
+
   return (
     <div>
       <svg viewBox={`0 0 ${w} ${h}`} className="w-full">
+        {[0, 0.5, 1].map((t) => (
+          <g key={t}>
+            <line
+              x1={pad}
+              y1={yFor(t)}
+              x2={pad + pw}
+              y2={yFor(t)}
+              stroke="#383137"
+              strokeDasharray="2 3"
+              strokeOpacity="0.6"
+            />
+            <text
+              x={pad - 6}
+              y={yFor(t) + 3}
+              textAnchor="end"
+              className="fill-[#77716F] font-mono text-[9px]"
+            >
+              {t.toFixed(1)}
+            </text>
+          </g>
+        ))}
+
         <line x1={pad} y1={pad + ph} x2={pad + pw} y2={pad + ph} stroke="#383137" />
         <line x1={pad} y1={pad} x2={pad} y2={pad + ph} stroke="#383137" />
         <path d={insPath} fill="none" stroke="#777451" strokeWidth="2.2" />
         <path d={delPath} fill="none" stroke="#A34A48" strokeWidth="2.2" />
-        {points.map((p, i) => (
-          <g
-            key={p.k}
-            className="cursor-pointer"
-            onMouseEnter={() => setHoverIdx(i)}
-            onMouseLeave={() => setHoverIdx(null)}
-          >
-            <circle cx={xFor(p.k)} cy={yFor(p.insertion)} r={hoverIdx === i ? 5.5 : 3.5} fill="#777451" />
-            <circle cx={xFor(p.k)} cy={yFor(p.deletion)} r={hoverIdx === i ? 5.5 : 3.5} fill="#A34A48" />
-          </g>
-        ))}
+        {points.map((p, i) => {
+          const isH = activeIdx === i;
+          return (
+            <g
+              key={p.k}
+              className="cursor-pointer"
+              onMouseEnter={() => setHoverIdx(i)}
+              onMouseLeave={() => setHoverIdx(null)}
+              onClick={() => setPinnedIdx(pinnedIdx === i ? null : i)}
+            >
+              <line
+                x1={xFor(p.k)}
+                x2={xFor(p.k)}
+                y1={pad}
+                y2={pad + ph}
+                stroke={isH ? '#A85D35' : 'transparent'}
+                strokeDasharray="2 2"
+              />
+              <circle cx={xFor(p.k)} cy={yFor(p.insertion)} r={11} fill="transparent" />
+              <circle cx={xFor(p.k)} cy={yFor(p.insertion)} r={isH ? 5.5 : 3.5} fill="#777451" />
+              <circle cx={xFor(p.k)} cy={yFor(p.deletion)} r={isH ? 5.5 : 3.5} fill="#A34A48" />
+            </g>
+          );
+        })}
         <text x={w / 2} y={h - 6} textAnchor="middle" className="fill-[#77716F] font-mono text-[10px]">
-          Top-k Cited Features Added / Removed
+          Top-k Cited Features Added / Removed (hover or click k)
         </text>
       </svg>
 
-      {hoverIdx !== null && (
-        <div className="mt-1 rounded border border-[#383137] bg-[#171519] px-2.5 py-1 font-mono text-[11px] text-[#E8E1DA]">
-          k={points[hoverIdx].k}: Insertion {points[hoverIdx].insertion.toFixed(2)} | Deletion {points[hoverIdx].deletion.toFixed(2)}
+      {activePoint && (
+        <div className="mt-1 flex items-center justify-between rounded border border-[#383137] bg-[#171519] px-2.5 py-1 font-mono text-[11px] text-[#E8E1DA]">
+          <span>
+            k={activePoint.k}: Ins {activePoint.insertion.toFixed(2)} | Del{' '}
+            {activePoint.deletion.toFixed(2)}
+          </span>
+          <span className="text-[#777451]">
+            Spread {(activePoint.insertion - activePoint.deletion).toFixed(2)}
+          </span>
         </div>
       )}
     </div>
