@@ -1,0 +1,167 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  --bg-main: #100F12;
+  --bg-secondary: #171519;
+  --bg-sidebar: #131216;
+  --bg-card: #201D21;
+  --bg-elevated: #292329;
+  --accent-burgundy: #4B1825;
+  --accent-blood: #772B35;
+  --accent-red: #A34A48;
+  --accent-olive-dark: #55533B;
+  --accent-olive: #777451;
+  --accent-orange: #A85D35;
+  --accent-bronze: #896343;
+  --text-main: #E8E1DA;
+  --text-secondary: #A69B96;
+  --text-muted: #77716F;
+  --border-subtle: #383137;
+
+  --surface-float: rgba(23, 21, 25, 0.72);
+  --surface-panel: rgba(32, 29, 33, 0.78);
+  --surface-sub: rgba(19, 18, 22, 0.76);
+  --surface-top-highlight: rgba(232, 225, 218, 0.07);
+  --surface-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.78), 0 4px 12px -4px rgba(0, 0, 0, 0.45);
+  --surface-shadow-hover: 0 24px 48px -16px rgba(0, 0, 0, 0.88), 0 8px 18px -6px rgba(75, 24, 37, 0.25);
+  --stage-radial: radial-gradient(circle at 50% 48%, rgba(75, 24, 37, 0.28) 0%, rgba(168, 93, 53, 0.08) 32%, rgba(16, 15, 18, 0.96) 72%, #100F12 100%);
+  --workspace-bg:
+    radial-gradient(ellipse 70% 55% at 20% 10%, rgba(75, 24, 37, 0.16) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 50% at 85% 80%, rgba(168, 93, 53, 0.10) 0%, transparent 60%),
+    radial-gradient(circle at 50% 50%, #151318 0%, #100F12 100%);
+  --grid-dot: rgba(166, 155, 150, 0.07);
+}
+
+html.light {
+  --bg-main: #F3F0EB;
+  --bg-secondary: #EAE4DC;
+  --bg-sidebar: #ECE7DF;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #F8F5F0;
+  --text-main: #1C181C;
+  --text-secondary: #4D4542;
+  --text-muted: #706763;
+  --border-subtle: #D5CCC3;
+
+  --surface-float: rgba(255, 255, 255, 0.76);
+  --surface-panel: rgba(255, 255, 255, 0.80);
+  --surface-sub: rgba(244, 240, 234, 0.82);
+  --surface-top-highlight: rgba(255, 255, 255, 0.9);
+  --surface-shadow: 0 16px 36px -18px rgba(32, 24, 28, 0.18), 0 4px 10px -4px rgba(32, 24, 28, 0.08);
+  --surface-shadow-hover: 0 22px 44px -16px rgba(75, 24, 37, 0.18), 0 8px 16px -6px rgba(32, 24, 28, 0.12);
+  --stage-radial: radial-gradient(circle at 50% 48%, rgba(168, 93, 53, 0.14) 0%, rgba(75, 24, 37, 0.08) 36%, rgba(243, 240, 235, 0.92) 74%, #EFEAE2 100%);
+  --workspace-bg:
+    radial-gradient(ellipse 70% 55% at 18% 12%, rgba(75, 24, 37, 0.07) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 50% at 85% 82%, rgba(168, 93, 53, 0.08) 0%, transparent 60%),
+    radial-gradient(circle at 50% 50%, #F7F4EF 0%, #ECE6DD 100%);
+  --grid-dot: rgba(75, 24, 37, 0.07);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg-main);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+/* Atmospheric Depth Backdrops */
+.verity-stage-bg {
+  background: var(--stage-radial);
+}
+
+.verity-workspace-bg {
+  background-color: var(--bg-main);
+  background-image:
+    radial-gradient(var(--grid-dot) 1px, transparent 1px),
+    var(--workspace-bg);
+  background-size: 24px 24px, 100% 100%;
+}
+
+/* Subtle 3D Hovering Smoked-Glass Surfaces */
+.verity-float-panel {
+  background-color: var(--surface-float);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow);
+  transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease, background-color 0.25s ease;
+}
+
+.verity-float-panel:hover {
+  transform: translateY(-2px);
+  box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow-hover);
+}
+
+.verity-panel {
+  background-color: var(--surface-panel);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.25s ease;
+}
+
+.verity-panel:hover {
+  transform: translateY(-1px);
+  box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow-hover);
+}
+
+/* Light-mode semantic token mapping for existing Tailwind classes */
+html.light .bg-\[\#100F12\] { background-color: #F3F0EB; }
+html.light .bg-\[\#131216\] { background-color: #ECE6DD; }
+html.light .bg-\[\#171519\] { background-color: rgba(255, 255, 255, 0.84); }
+html.light .bg-\[\#171519\]\/90 { background-color: rgba(255, 255, 255, 0.80); }
+html.light .bg-\[\#201D21\] {
+  background-color: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 12px 28px -16px rgba(32, 24, 28, 0.16);
+}
+html.light .bg-\[\#292329\],
+html.light .hover\:bg-\[\#292329\]:hover { background-color: #E7DFD6; }
+html.light .text-\[\#E8E1DA\] { color: #1C181C; }
+html.light .text-\[\#A69B96\] { color: #4D4542; }
+html.light .text-\[\#77716F\] { color: #706763; }
+html.light .border-\[\#383137\] { border-color: #D5CCC3; }
+html.light .border-\[\#383137\]\/70 { border-color: rgba(213, 204, 195, 0.75); }
+html.light .border-\[\#383137\]\/60 { border-color: rgba(213, 204, 195, 0.65); }
+html.light .divide-\[\#383137\]\/60 > :not(:last-child) { border-color: rgba(213, 204, 195, 0.7); }
+html.light .bg-\[\#4B1825\] { background-color: #6B2233; color: #F9F6F2; }
+html.light .bg-\[\#4B1825\]\/45 { background-color: rgba(107, 34, 51, 0.14); color: #5B1929; }
+html.light .bg-\[\#4B1825\]\/60 { background-color: rgba(107, 34, 51, 0.14); color: #5B1929; }
+html.light .fill-\[\#E8E1DA\] { fill: #1C181C; }
+html.light .fill-\[\#77716F\] { fill: #706763; }
+
+/* Dark-mode subtle elevation for cards using bg-[#201D21] */
+html:not(.light) .bg-\[\#201D21\] {
+  background-color: rgba(32, 29, 33, 0.78);
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(232, 225, 218, 0.06), 0 14px 32px -16px rgba(0, 0, 0, 0.72);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-sidebar);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-subtle);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #777451;
+}
