@@ -1,17 +1,30 @@
 import React from 'react';
 import { RotateCcw } from 'lucide-react';
+import type { ApiDataset, ApiModel, HealthResponse } from '../api/verityClient';
 import type { DatasetEnv, VeritySettings } from '../types/verity';
 
 interface SettingsPageProps {
   settings: VeritySettings;
   onUpdateSettings: (next: VeritySettings) => void;
   onResetSession: () => void;
+  backendConnected?: boolean;
+  backendHealth?: HealthResponse | null;
+  datasets?: ApiDataset[];
+  models?: ApiModel[];
+  selectedModelId?: string | null;
+  onSelectModelId?: (modelId: string) => void;
 }
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
   onUpdateSettings,
   onResetSession,
+  backendConnected = false,
+  backendHealth = null,
+  datasets = [],
+  models = [],
+  selectedModelId = null,
+  onSelectModelId,
 }) => {
   return (
     <div className="max-w-3xl space-y-6">
@@ -150,6 +163,48 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <RotateCcw className="h-3.5 w-3.5" />
           Reset Session
         </button>
+      </div>
+      <div className="rounded border border-[#383137] bg-[#201D21] p-5 space-y-3">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#A69B96]">
+          Backend API &amp; Registered Artifacts (/api/v1)
+        </h3>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 text-xs font-mono">
+          <div className="rounded border border-[#383137] bg-[#171519] px-3 py-2">
+            <div className="text-[#77716F]">API Status</div>
+            <div className={backendConnected ? 'text-[#777451]' : 'text-[#A85D35]'}>
+              {backendConnected
+                ? `ONLINE (v${backendHealth?.version || '0.1.0'})`
+                : 'OFFLINE (Local Sample Mode)'}
+            </div>
+          </div>
+          <div className="rounded border border-[#383137] bg-[#171519] px-3 py-2">
+            <div className="text-[#77716F]">Database</div>
+            <div className="text-[#E8E1DA]">{backendHealth?.database || 'n/a'}</div>
+          </div>
+          <div className="rounded border border-[#383137] bg-[#171519] px-3 py-2">
+            <div className="text-[#77716F]">Datasets / Models</div>
+            <div className="text-[#E8E1DA]">
+              {datasets.length} dataset{datasets.length === 1 ? '' : 's'} · {models.length}{' '}
+              model{models.length === 1 ? '' : 's'}
+            </div>
+          </div>
+        </div>
+        {models.length > 0 && onSelectModelId && (
+          <label className="block space-y-1.5 text-xs">
+            <span className="block text-[#A69B96]">Active Backend Model</span>
+            <select
+              value={selectedModelId || ''}
+              onChange={(e) => onSelectModelId(e.target.value)}
+              className="w-full rounded border border-[#383137] bg-[#100F12] px-3 py-2 text-[#E8E1DA] font-mono cursor-pointer"
+            >
+              {models.map((m) => (
+                <option key={m.model_id} value={m.model_id}>
+                  {m.name} ({m.version} · {m.calibration_method})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
     </div>
   );

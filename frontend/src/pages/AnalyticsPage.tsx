@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import type { ApiExperiment } from '../api/verityClient';
 import { CALIBRATION_CURVE, FIDELITY_CURVE } from '../data/sampleData';
 import type { VeritySettings } from '../types/verity';
 import {
@@ -8,6 +9,7 @@ import {
 
 interface AnalyticsPageProps {
   settings: VeritySettings;
+  experiments?: ApiExperiment[];
 }
 
 const CONDITIONS = [
@@ -49,10 +51,65 @@ const CONDITIONS = [
   },
 ];
 
-export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ settings }) => {
+const CONDITION_LABELS: Record<string, { id: string; name: string }> = {
+  ml_baseline: { id: 'A', name: 'A. ML Baseline' },
+  investigation_no_requery: { id: 'B', name: 'B. No Re-query' },
+  investigation_bounded_requery: { id: 'C', name: 'C. Bounded Re-query (Max 2)' },
+  oracle_retrieval: { id: 'D', name: 'D. Oracle Retrieval' },
+};
+
+function buildConditionRows(experiments: ApiExperiment[]) {
+  const byCondition = new Map<string, ApiExperiment>();
+  for (const exp of experiments) {
+    if (exp.metrics && !byCondition.has(exp.condition)) {
+      byCondition.set(exp.condition, exp);
+    }
+  }
+  if (byCondition.size === 0) return { rows: CONDITIONS, isLive: false };
+
+  const rows = Object.entries(CONDITION_LABELS).map(([condKey, meta], idx) => {
+    const exp = byCondition.get(condKey);
+    const fallback = CONDITIONS[idx];
+    if (!exp || !exp.metrics) return fallback;
+    const m = exp.metrics as Record<string, Record<string, unknown> | undefined>;
+    const cls = m.classification_finalized;
+    const cal = m.calibration;
+    const inv = m.investigation;
+    return {
+      id: meta.id,
+      name: meta.name,
+      macroF1: typeof cls?.macro_f1 === 'number' ? cls.macro_f1 : fallback.macroF1,
+      fpr:
+        typeof cls?.false_positive_rate === 'number'
+          ? cls.false_positive_rate
+          : fallback.fpr,
+      brier:
+        typeof cal?.brier_score_calibrated === 'number'
+          ? cal.brier_score_calibrated
+          : fallback.brier,
+      latencyMs:
+        typeof inv?.mean_latency_ms === 'number'
+          ? Math.round(inv.mean_latency_ms)
+          : fallback.latencyMs,
+      requeries:
+        condKey === 'oracle_retrieval'
+          ? 'N/A'
+          : typeof inv?.mean_requery_rounds === 'number'
+            ? inv.mean_requery_rounds.toFixed(1)
+            : fallback.requeries,
+    };
+  });
+  return { rows, isLive: true };
+}
+
+export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
+  settings,
+  experiments = [],
+}) => {
+  const { rows: conditionRows, isLive } = buildConditionRows(experiments);
   const [selectedCondition, setSelectedCondition] = useState<string>('C');
   const activeCond =
-    CONDITIONS.find((c) => c.id === selectedCondition) || CONDITIONS[2];
+    conditionRows.find((c) => c.id === selectedCondition) || conditionRows[2];
 
   return (
     <div className="space-y-6">
@@ -61,7 +118,9 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ settings }) => {
           EVALUATION BENCHMARK SUITE ({settings.datasetEnv})
         </span>
         <span className="text-[#A69B96]">
-          Click any condition row or hover chart nodes to inspect comparative metrics
+          {isLive
+            ? `Live backend metrics (${experiments.length} stored run${experiments.length === 1 ? '' : 's'})`
+            : 'Sample benchmark preview — run experiments on the backend to load live metrics'}
         </span>
       </div>
 
@@ -86,7 +145,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({ settings }) => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#383137]/60 font-mono">
-                {CONDITIONS.map((c) => {
+                {conditionRows.map((c) => {
                   const active = c.id === selectedCondition;
                   return (
                     <tr
