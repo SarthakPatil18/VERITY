@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Activity, Pause, Play } from 'lucide-react';
 import type { ApiExperiment } from '../api/verityClient';
 import { CALIBRATION_CURVE, FIDELITY_CURVE } from '../data/sampleData';
 import type { VeritySettings } from '../types/verity';
@@ -12,42 +13,82 @@ interface AnalyticsPageProps {
   experiments?: ApiExperiment[];
 }
 
-const CONDITIONS = [
+interface ConditionRow {
+  id: string;
+  name: string;
+  macroF1: number;
+  fpr: number;
+  fnr: number;
+  brier: number;
+  latencyMs: number;
+  p95LatencyMs: number;
+  requeries: string;
+  fidelityGap: number;
+  matrix: { tn: number; fp: number; fn: number; tp: number };
+  calOffset: number;
+  fidBoost: number;
+}
+
+const CONDITIONS: ConditionRow[] = [
   {
     id: 'A',
     name: 'A. ML Baseline',
     macroF1: 0.84,
     fpr: 0.042,
+    fnr: 0.112,
     brier: 0.091,
     latencyMs: 18,
+    p95LatencyMs: 29,
     requeries: '0.0',
+    fidelityGap: -0.118,
+    matrix: { tn: 406, fp: 18, fn: 23, tp: 183 },
+    calOffset: -0.04,
+    fidBoost: -0.04,
   },
   {
     id: 'B',
     name: 'B. No Re-query',
     macroF1: 0.84,
     fpr: 0.039,
+    fnr: 0.107,
     brier: 0.088,
     latencyMs: 44,
+    p95LatencyMs: 68,
     requeries: '0.0',
+    fidelityGap: -0.132,
+    matrix: { tn: 408, fp: 16, fn: 22, tp: 184 },
+    calOffset: -0.025,
+    fidBoost: -0.02,
   },
   {
     id: 'C',
     name: 'C. Bounded Re-query (Max 2)',
     macroF1: 0.88,
     fpr: 0.028,
+    fnr: 0.082,
     brier: 0.074,
     latencyMs: 112,
+    p95LatencyMs: 164,
     requeries: '1.3',
+    fidelityGap: -0.163,
+    matrix: { tn: 412, fp: 12, fn: 17, tp: 189 },
+    calOffset: 0.0,
+    fidBoost: 0.0,
   },
   {
     id: 'D',
     name: 'D. Oracle Retrieval',
     macroF1: 0.90,
     fpr: 0.024,
+    fnr: 0.068,
     brier: 0.069,
     latencyMs: 145,
+    p95LatencyMs: 212,
     requeries: 'N/A',
+    fidelityGap: -0.184,
+    matrix: { tn: 414, fp: 10, fn: 14, tp: 192 },
+    calOffset: 0.012,
+    fidBoost: 0.03,
   },
 ];
 
@@ -58,7 +99,10 @@ const CONDITION_LABELS: Record<string, { id: string; name: string }> = {
   oracle_retrieval: { id: 'D', name: 'D. Oracle Retrieval' },
 };
 
-function buildConditionRows(experiments: ApiExperiment[]) {
+function buildConditionRows(experiments: ApiExperiment[]): {
+  rows: ConditionRow[];
+  isLive: boolean;
+} {
   const byCondition = new Map<string, ApiExperiment>();
   for (const exp of experiments) {
     if (exp.metrics && !byCondition.has(exp.condition)) {
@@ -75,7 +119,9 @@ function buildConditionRows(experiments: ApiExperiment[]) {
     const cls = m.classification_finalized;
     const cal = m.calibration;
     const inv = m.investigation;
+    const faith = m.faithfulness;
     return {
+      ...fallback,
       id: meta.id,
       name: meta.name,
       macroF1: typeof cls?.macro_f1 === 'number' ? cls.macro_f1 : fallback.macroF1,
@@ -83,6 +129,10 @@ function buildConditionRows(experiments: ApiExperiment[]) {
         typeof cls?.false_positive_rate === 'number'
           ? cls.false_positive_rate
           : fallback.fpr,
+      fnr:
+        typeof cls?.false_negative_rate === 'number'
+          ? cls.false_negative_rate
+          : fallback.fnr,
       brier:
         typeof cal?.brier_score_calibrated === 'number'
           ? cal.brier_score_calibrated
@@ -91,6 +141,14 @@ function buildConditionRows(experiments: ApiExperiment[]) {
         typeof inv?.mean_latency_ms === 'number'
           ? Math.round(inv.mean_latency_ms)
           : fallback.latencyMs,
+      p95LatencyMs:
+        typeof inv?.p95_latency_ms === 'number'
+          ? Math.round(inv.p95_latency_ms)
+          : fallback.p95LatencyMs,
+      fidelityGap:
+        typeof faith?.mean_fidelity_gap === 'number'
+          ? faith.mean_fidelity_gap
+          : fallback.fidelityGap,
       requeries:
         condKey === 'oracle_retrieval'
           ? 'N/A'
@@ -106,22 +164,94 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   settings,
   experiments = [],
 }) => {
-  const { rows: conditionRows, isLive } = buildConditionRows(experiments);
+  const { rows: baseRows, isLive } = useMemo(
+    () => buildConditionRows(experiments),
+    [experiments]
+  );
   const [selectedCondition, setSelectedCondition] = useState<string>('C');
+  const [livePulse, setLivePulse] = useState<boolean>(!isLive);
+  const [pulseTick, setPulseTick] = useState<number>(0);
+
+  useEffect(() => {
+    if (!livePulse || isLive) return;
+    const timer = window.setInterval(() => {
+      setPulseTick((t) => (t + 1) % 6);
+    }, 2600);
+    return () => window.clearInterval(timer);
+  }, [isLive, livePulse]);
+
+  const conditionRows = useMemo(() => {
+    if (isLive || !livePulse) return baseRows;
+    const delta = [0, 2, -1, 3, -2, 1][pulseTick] || 0;
+    return baseRows.map((c) => ({
+      ...c,
+      latencyMs: Math.max(8, c.latencyMs + delta),
+      p95LatencyMs: Math.max(15, c.p95LatencyMs + delta * 2),
+      macroF1: Number(Math.min(0.95, Math.max(0.75, c.macroF1 + delta * 0.002)).toFixed(3)),
+    }));
+  }, [baseRows, isLive, livePulse, pulseTick]);
+
   const activeCond =
     conditionRows.find((c) => c.id === selectedCondition) || conditionRows[2];
 
+  const activeCalibrationCurve = useMemo(
+    () =>
+      CALIBRATION_CURVE.map((pt, idx) => ({
+        ...pt,
+        empirical: Number(
+          Math.min(0.98, Math.max(0.02, pt.empirical + activeCond.calOffset * (1 - idx * 0.12))).toFixed(2)
+        ),
+      })),
+    [activeCond.calOffset]
+  );
+
+  const activeFidelityCurve = useMemo(
+    () =>
+      FIDELITY_CURVE.map((pt) => ({
+        ...pt,
+        insertion: Number(Math.min(0.96, Math.max(0.08, pt.insertion + activeCond.fidBoost)).toFixed(2)),
+        deletion: Number(Math.min(0.95, Math.max(0.08, pt.deletion - activeCond.fidBoost)).toFixed(2)),
+      })),
+    [activeCond.fidBoost]
+  );
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#55533B]/60 bg-[#171519] px-4 py-2.5 text-xs">
-        <span className="font-mono font-semibold text-[#E8E1DA]">
-          EVALUATION BENCHMARK SUITE ({settings.datasetEnv})
-        </span>
-        <span className="text-[#A69B96]">
-          {isLive
-            ? `Live backend metrics (${experiments.length} stored run${experiments.length === 1 ? '' : 's'})`
-            : 'Sample benchmark preview — run experiments on the backend to load live metrics'}
-        </span>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-[#55533B]/60 bg-[#171519] px-4 py-2.5 text-xs">
+        <div className="flex items-center gap-2.5">
+          <Activity className="h-3.5 w-3.5 text-[#A85D35]" />
+          <span className="font-mono font-semibold text-[#E8E1DA]">
+            EVALUATION BENCHMARK SUITE ({settings.datasetEnv})
+          </span>
+        </div>
+
+        <div className="flex items-center gap-3">
+          <span className="text-[#A69B96]">
+            {isLive
+              ? `Live backend metrics (${experiments.length} stored run${experiments.length === 1 ? '' : 's'})`
+              : livePulse
+                ? 'Active demo telemetry stream · Click any condition row'
+                : 'Paused · Click any condition row to compare'}
+          </span>
+          {!isLive && (
+            <button
+              onClick={() => setLivePulse((p) => !p)}
+              className="inline-flex items-center gap-1.5 rounded border border-[#383137] bg-[#201D21] px-2.5 py-1 font-mono text-[11px] text-[#E8E1DA] hover:border-[#A85D35] cursor-pointer"
+            >
+              {livePulse ? (
+                <>
+                  <Pause className="h-3 w-3 text-[#A85D35]" />
+                  Live
+                </>
+              ) : (
+                <>
+                  <Play className="h-3 w-3 text-[#777451]" />
+                  Resume
+                </>
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Condition Comparison Table + Visual Bar Comparison */}
@@ -159,7 +289,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                         {c.name}
                       </td>
                       <td className="px-4 py-2.5 text-[#E8E1DA]">
-                        {c.macroF1.toFixed(2)}
+                        {c.macroF1.toFixed(3)}
                       </td>
                       <td className="px-4 py-2.5 text-[#A69B96]">
                         {c.fpr.toFixed(3)}
@@ -188,7 +318,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             </span>
           </div>
           <div className="mt-4 space-y-3">
-            {CONDITIONS.map((c) => {
+            {conditionRows.map((c) => {
               const active = c.id === selectedCondition;
               return (
                 <button
@@ -203,20 +333,20 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
                   <div className="flex justify-between text-xs">
                     <span className="text-[#E8E1DA]">{c.name}</span>
                     <span className="font-mono text-[#A69B96]">
-                      F1 {c.macroF1.toFixed(2)} | {c.latencyMs} ms
+                      F1 {c.macroF1.toFixed(3)} | {c.latencyMs} ms
                     </span>
                   </div>
                   <div className="mt-1.5 flex gap-2">
                     <div className="h-1.5 flex-1 rounded bg-[#100F12]">
                       <div
-                        className="h-full rounded bg-[#777451]"
+                        className="h-full rounded bg-[#777451] transition-all duration-300"
                         style={{ width: `${c.macroF1 * 100}%` }}
                       />
                     </div>
                     <div className="h-1.5 w-28 rounded bg-[#100F12]">
                       <div
-                        className="h-full rounded bg-[#A85D35]"
-                        style={{ width: `${(c.latencyMs / 160) * 100}%` }}
+                        className="h-full rounded bg-[#A85D35] transition-all duration-300"
+                        style={{ width: `${Math.min(100, (c.latencyMs / 160) * 100)}%` }}
                       />
                     </div>
                   </div>
@@ -234,34 +364,48 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           <h3 className="text-xs font-semibold uppercase tracking-wider text-[#A69B96]">
             1. Classification Performance ({activeCond.name})
           </h3>
-          <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
+          <div className="mt-3 grid grid-cols-3 gap-3 text-xs">
             <div className="rounded border border-[#383137] bg-[#171519] p-3">
               <div className="text-[#77716F]">Macro-F1</div>
               <div className="mt-1 font-mono text-lg text-[#E8E1DA]">
-                {activeCond.macroF1.toFixed(2)}
+                {activeCond.macroF1.toFixed(3)}
               </div>
             </div>
             <div className="rounded border border-[#383137] bg-[#171519] p-3">
-              <div className="text-[#77716F]">False-Positive Rate</div>
+              <div className="text-[#77716F]">FPR</div>
               <div className="mt-1 font-mono text-lg text-[#E8E1DA]">
                 {(activeCond.fpr * 100).toFixed(1)}%
+              </div>
+            </div>
+            <div className="rounded border border-[#383137] bg-[#171519] p-3">
+              <div className="text-[#77716F]">FNR</div>
+              <div className="mt-1 font-mono text-lg text-[#E8E1DA]">
+                {(activeCond.fnr * 100).toFixed(1)}%
               </div>
             </div>
           </div>
           <div className="mt-3 rounded border border-[#383137] bg-[#171519] p-3 text-xs">
             <div className="mb-2 text-[11px] uppercase text-[#77716F]">
-              Confusion Matrix
+              Confusion Matrix ({activeCond.name})
             </div>
             <div className="grid grid-cols-3 gap-2 text-center font-mono">
               <div />
               <div className="text-[#77716F]">Pred BENIGN</div>
               <div className="text-[#77716F]">Pred MALICIOUS</div>
               <div className="text-left text-[#77716F]">True BENIGN</div>
-              <div className="rounded bg-[#55533B]/30 py-1 text-[#E8E1DA]">412</div>
-              <div className="rounded bg-[#772B35]/30 py-1 text-[#E8E1DA]">12</div>
+              <div className="rounded bg-[#55533B]/30 py-1 text-[#E8E1DA]">
+                {activeCond.matrix.tn}
+              </div>
+              <div className="rounded bg-[#772B35]/30 py-1 text-[#E8E1DA]">
+                {activeCond.matrix.fp}
+              </div>
               <div className="text-left text-[#77716F]">True MALICIOUS</div>
-              <div className="rounded bg-[#A85D35]/25 py-1 text-[#E8E1DA]">19</div>
-              <div className="rounded bg-[#55533B]/30 py-1 text-[#E8E1DA]">187</div>
+              <div className="rounded bg-[#A85D35]/25 py-1 text-[#E8E1DA]">
+                {activeCond.matrix.fn}
+              </div>
+              <div className="rounded bg-[#55533B]/30 py-1 text-[#E8E1DA]">
+                {activeCond.matrix.tp}
+              </div>
             </div>
           </div>
         </div>
@@ -277,7 +421,7 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             </span>
           </div>
           <div className="mt-2">
-            <CalibrationReliabilityChart points={CALIBRATION_CURVE} />
+            <CalibrationReliabilityChart points={activeCalibrationCurve} />
           </div>
         </div>
 
@@ -287,10 +431,12 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             <h3 className="text-xs font-semibold uppercase tracking-wider text-[#A69B96]">
               3. Explanation Faithfulness (Fidelity Gap = CFI - IFI)
             </h3>
-            <span className="font-mono text-[11px] text-[#777451]">FG: -0.163</span>
+            <span className="font-mono text-[11px] text-[#777451]">
+              FG: {activeCond.fidelityGap.toFixed(3)}
+            </span>
           </div>
           <div className="mt-2">
-            <FidelityCurvesChart points={FIDELITY_CURVE} />
+            <FidelityCurvesChart points={activeFidelityCurve} />
           </div>
         </div>
 
@@ -301,8 +447,10 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
           </h3>
           <dl className="mt-3 space-y-2 text-xs">
             <div className="flex justify-between rounded border border-[#383137] bg-[#171519] px-3 py-2">
-              <dt className="text-[#77716F]">End-to-End Latency (Mean)</dt>
-              <dd className="font-mono text-[#E8E1DA]">{activeCond.latencyMs} ms</dd>
+              <dt className="text-[#77716F]">Mean / P95 Latency</dt>
+              <dd className="font-mono text-[#E8E1DA]">
+                {activeCond.latencyMs} ms / {activeCond.p95LatencyMs} ms
+              </dd>
             </div>
             <div className="flex justify-between rounded border border-[#383137] bg-[#171519] px-3 py-2">
               <dt className="text-[#77716F]">Mean Re-query Rounds</dt>
