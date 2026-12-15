@@ -74,7 +74,7 @@ Feature order is the known CICFlowMeter list, then any other allowed name in the
 
 `raw_scores` are the base estimator's `predict_proba`. `calibrated_confidence` is set only when a calibrator exists and is the calibrated probability of the predicted class. A non-finite alert feature is treated as missing and imputed. An unknown key on the alert is ignored. A missing required feature is an error.
 
-Evaluation reports accuracy, macro precision, macro recall, macro F1, per-class precision, recall, F1, and support, the confusion matrix, the false-positive rate, both Brier scores, reliability bins, and an expected calibration error. Those numbers describe the split that was scored. A synthetic fixture is not a CICIDS2017 result.
+Evaluation reports accuracy, macro precision, macro recall, macro F1, per-class precision, recall, F1, and support, the confusion matrix, the false-positive rate, the false-negative rate, ROC-AUC, PR-AUC, both Brier scores, reliability bins, expected calibration error, and investigation/retrieval/explanation latencies including P95. Paired condition comparison (`app/evaluation/comparison.py`, `scripts/compare_experiments.py`) computes exact McNemar tests and seeded paired bootstrap confidence intervals on a shared `cohort_sha256`, noting source-IP dependence. Those numbers describe the split that was scored. A synthetic fixture is not a CICIDS2017 result.
 
 A saved model is a joblib file. Loading it checks the schema version, the feature list, the feature order, the calibrator type, that the calibrator is fit, that its method matches the metadata, and, when the caller has the stored digest, the file hash. A missing, unreadable, or mismatched artifact raises `model_not_ready` with an actionable message.
 
@@ -96,7 +96,7 @@ IFI is the mean absolute change in calibrated P(MALICIOUS) when each cited featu
 
 PostgreSQL is the intended shared database. SQLite is the local default (`VERITY_DATABASE_URL`). ORM tables hold dataset metadata, model metadata, alerts, ground truth, investigations, and experiments. Flow frames are CSV files with a SHA-256 in `metadata.json`. The loader refuses a pickle frame. Models are joblib files under `VERITY_ARTIFACT_DIR`, checked against the stored digest before load. Joblib still executes a matching file, so the artifact directory is not an upload target. Do not put the CSV or the model binary in a table. Artifact, log, and SQLite files are created owner-only.
 
-`alembic upgrade head` applies revision `0001_initial`, which creates the six tables explicitly. `alembic downgrade base` drops those tables in foreign-key order and leaves unrelated tables alone. Local startup also calls `create_all` when `VERITY_AUTO_CREATE_TABLES` is true. Change a table and add a new revision together. SQLite remains the default and the database the test suite uses. PostgreSQL 16.16 was later checked for this schema, for constraint and rollback behavior, and for one synthetic ingest, investigation, and experiment. That check is not a production load test, and the Docker image was not built. Dataset ids are `String(64)` so a configured id fits a length-enforcing database.
+`alembic upgrade head` applies revisions `0001_initial` through `0002_experiment_fingerprint`, which create the six tables explicitly and add the unique experiment fingerprint index. `alembic downgrade base` drops those tables in foreign-key order and leaves unrelated tables alone. Local startup also calls `create_all` when `VERITY_AUTO_CREATE_TABLES` is true. Change a table and add a new revision together. SQLite remains the default and the database the test suite uses. PostgreSQL 16.16 was later checked for this schema, for constraint and rollback behavior, and for one synthetic ingest, investigation, and experiment. That check is not a production load test, and the Docker image was not built. Dataset ids are `String(64)` so a configured id fits a length-enforcing database.
 
 ## API
 
@@ -132,10 +132,10 @@ Dataset paths supplied to the API must stay inside `VERITY_DATA_DIR`. A CSV syml
 | `app/agents/requery/` | Choice of the next permitted action |
 | `app/agents/explanation/` | Read-only explanation checks |
 | `app/services/investigation_controller.py` | State machine and re-query cap |
-| `app/evaluation/` | Metrics, including fidelity gap |
+| `app/evaluation/` | Metrics, fidelity gap, and paired statistical comparison |
 | `app/storage/` | ORM, sessions, repositories |
 | `app/integrations/llm/` | Template and OpenAI-compatible providers |
-| `scripts/` | Inspect, train, evaluate, run experiments |
+| `scripts/` | Validate, inspect, train, evaluate, run/export/compare experiments |
 | `tests/` | Unit, integration, API, and evaluation tests |
 
 ## Commands
