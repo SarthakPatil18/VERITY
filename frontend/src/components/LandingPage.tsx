@@ -33,32 +33,32 @@ const PIPELINE_STAGES: {
     id: 'retrieval',
     order: '01',
     title: 'Retrieval Agent',
-    summary: 'Collects initial flow telemetry and bounded neighborhood context.',
-    contract: 'Queries same_source_ip and same_destination_ip with strict label isolation.',
+    summary: 'Collects the alert flow and bounded neighbor flows.',
+    contract: 'Queries same_source_ip and same_destination_ip within the alert split; no label access.',
     targetPage: 'evidence',
   },
   {
     id: 'pattern',
     order: '02',
     title: 'Pattern-Matching Agent',
-    summary: 'Scores numeric flow attributes using calibrated logistic regression.',
-    contract: 'Outputs raw predict_proba and Platt-calibrated confidence.',
+    summary: 'Scores numeric flow features with class-weighted logistic regression.',
+    contract: 'Emits raw predict_proba and Platt-calibrated confidence separately.',
     targetPage: 'investigation',
   },
   {
     id: 'reasoning',
     order: '03',
     title: 'Reasoning & Confidence',
-    summary: 'Evaluates uncertainty band abs(p - threshold) < delta.',
-    contract: 'Triggers at most 2 bounded re-query rounds before finalizing or flagging review.',
+    summary: 'Checks calibrated confidence against 0.55 and 0.85 thresholds.',
+    contract: 'Runs at most 2 re-query rounds before finalizing BENIGN/MALICIOUS or NEEDS_REVIEW.',
     targetPage: 'workflow',
   },
   {
     id: 'explanation',
     order: '04',
     title: 'Read-Only Explanation',
-    summary: 'Synthesizes verifiable triage narrative after verdict commit.',
-    contract: 'Cites top logistic feature contributions and evidence IDs. Cannot alter verdict.',
+    summary: 'Writes a post-verdict summary after commit.',
+    contract: 'Cites top logistic contributions and evidence IDs; cannot alter the saved verdict.',
     targetPage: 'reports',
   },
 ];
@@ -192,21 +192,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {/* Hovering Left & Right Panels flanking the central Globe */}
       <main className="pointer-events-none relative z-10 my-auto flex flex-col justify-between gap-6 py-4 lg:flex-row lg:items-center">
         {/* Left Hovering Column */}
-        <section className="pointer-events-auto w-full space-y-4 lg:w-[340px] xl:w-[370px]">
+        <section className="verity-enter verity-enter-delay-1 pointer-events-auto w-full space-y-4 lg:w-[340px] xl:w-[370px]">
           <div className="verity-float-panel rounded p-4">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#A85D35]">
-                Post-Alert Architecture
+                Post-Alert Triage
               </span>
               <ShieldCheck className="h-4 w-4 text-[#777451]" />
             </div>
             <h2 className="mt-1.5 text-sm font-semibold text-[#E8E1DA]">
-              Evidence-Driven Alert Triage
+              Bounded Context Lookup
             </h2>
             <p className="mt-1.5 text-xs leading-relaxed text-[#A69B96]">
-              VERITY operates after detection alerts are raised. When calibrated classifier
-              confidence falls within the uncertainty band, it performs bounded evidence
-              retrieval before committing a verdict and generating a read-only explanation.
+              Scores each alert flow with calibrated logistic regression. When confidence
+              lands in the borderline band (0.55–0.85), the controller runs at most two
+              targeted lookups before committing a verdict and a read-only explanation.
             </p>
           </div>
 
@@ -256,7 +256,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               })}
             </div>
 
-            <div className="mt-3 rounded border border-[#383137]/80 bg-[#100F12]/80 p-3 text-xs">
+            <div
+              key={activeStage.id}
+              className="verity-enter mt-3 rounded border border-[#383137]/80 bg-[#100F12]/80 p-3 text-xs"
+            >
               <div className="font-medium text-[#E8E1DA]">{activeStage.summary}</div>
               <div className="mt-1 text-[11px] text-[#A69B96]">
                 {activeStage.contract}
@@ -273,7 +276,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </section>
 
         {/* Center Bottom Controls (leaving globe open in middle!) */}
-        <div className="pointer-events-auto mt-auto flex flex-col items-center gap-2.5 self-center pb-2 lg:translate-y-44">
+        <div className="verity-enter verity-enter-delay-2 pointer-events-auto mt-auto flex flex-col items-center gap-2.5 self-center pb-2 lg:translate-y-44">
           <div className="verity-float-panel flex items-center gap-2 rounded-full px-3.5 py-1 text-[11px] font-mono text-[#A69B96]">
             <span>Drag to rotate Earth</span>
             <span className="text-[#77716F]">|</span>
@@ -303,7 +306,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
 
         {/* Right Hovering Column */}
-        <section className="pointer-events-auto w-full space-y-4 lg:w-[340px] xl:w-[370px]">
+        <section className="verity-enter verity-enter-delay-3 pointer-events-auto w-full space-y-4 lg:w-[340px] xl:w-[370px]">
           <div className="verity-float-panel rounded p-4">
             <div className="flex items-center justify-between">
               <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#A85D35]">

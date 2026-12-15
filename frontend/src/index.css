@@ -6,6 +6,7 @@
 }
 
 :root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --bg-main: #100F12;
   --bg-secondary: #171519;
   --bg-sidebar: #131216;
@@ -94,12 +95,7 @@ body {
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
   box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow);
-  transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease, background-color 0.25s ease;
-}
-
-.verity-float-panel:hover {
-  transform: translateY(-2px);
-  box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow-hover);
+  transition: transform 0.22s var(--ease-out), box-shadow 0.22s var(--ease-out), border-color 0.22s ease, background-color 0.25s ease;
 }
 
 .verity-panel {
@@ -108,12 +104,66 @@ body {
   -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--border-subtle);
   box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow);
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.25s ease;
+  transition: transform 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out), border-color 0.2s ease, background-color 0.25s ease;
 }
 
-.verity-panel:hover {
-  transform: translateY(-1px);
-  box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow-hover);
+@media (hover: hover) and (pointer: fine) {
+  .verity-float-panel:hover {
+    transform: translateY(-2px);
+    box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow-hover);
+  }
+
+  .verity-panel:hover {
+    transform: translateY(-1px);
+    box-shadow: inset 0 1px 0 var(--surface-top-highlight), var(--surface-shadow-hover);
+  }
+}
+
+@keyframes verity-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.verity-enter {
+  animation: verity-enter 380ms var(--ease-out) both;
+}
+
+.verity-enter-delay-1 {
+  animation-delay: 70ms;
+}
+
+.verity-enter-delay-2 {
+  animation-delay: 140ms;
+}
+
+.verity-enter-delay-3 {
+  animation-delay: 210ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .verity-enter,
+  .verity-enter-delay-1,
+  .verity-enter-delay-2,
+  .verity-enter-delay-3 {
+    animation: none;
+  }
+
+  .verity-float-panel,
+  .verity-panel,
+  body {
+    transition: none;
+  }
+
+  .verity-float-panel:hover,
+  .verity-panel:hover {
+    transform: none;
+  }
 }
 
 /* Light-mode semantic token mapping for existing Tailwind classes */
