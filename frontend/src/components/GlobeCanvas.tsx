@@ -33,21 +33,21 @@ function buildEarthTexture(theme: 'dark' | 'light'): THREE.CanvasTexture {
 
   const isDark = theme === 'dark';
 
-  ctx.fillStyle = isDark ? '#110F14' : '#DDD6CC';
+  ctx.fillStyle = isDark ? '#131116' : '#EAE4DA';
   ctx.fillRect(0, 0, width, height);
 
   ctx.strokeStyle = isDark
-    ? 'rgba(56, 49, 55, 0.35)'
-    : 'rgba(137, 99, 67, 0.16)';
-  ctx.lineWidth = 1;
-  for (let lon = -180; lon <= 180; lon += 15) {
+    ? 'rgba(166, 155, 150, 0.08)'
+    : 'rgba(112, 103, 99, 0.12)';
+  ctx.lineWidth = 0.75;
+  for (let lon = -180; lon <= 180; lon += 20) {
     const x = ((lon + 180) / 360) * width;
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, height);
     ctx.stroke();
   }
-  for (let lat = -75; lat <= 75; lat += 15) {
+  for (let lat = -60; lat <= 60; lat += 20) {
     const y = ((90 - lat) / 180) * height;
     ctx.beginPath();
     ctx.moveTo(0, y);
@@ -69,7 +69,7 @@ function buildEarthTexture(theme: 'dark' | 'light'): THREE.CanvasTexture {
     ctx.closePath();
   };
 
-  ctx.fillStyle = isDark ? '#272229' : '#C3B9AC';
+  ctx.fillStyle = isDark ? '#252129' : '#D4CBC0';
   for (const feat of countriesGeo.features) {
     const geom = feat.geometry;
     if (!geom) continue;
@@ -82,8 +82,8 @@ function buildEarthTexture(theme: 'dark' | 'light'): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  ctx.strokeStyle = isDark ? '#896343' : '#6E4C36';
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = isDark ? 'rgba(168, 93, 53, 0.45)' : 'rgba(110, 76, 54, 0.45)';
+  ctx.lineWidth = 0.9;
   if (bordersGeo && bordersGeo.coordinates) {
     ctx.beginPath();
     bordersGeo.coordinates.forEach((line: number[][]) => {
@@ -101,35 +101,6 @@ function buildEarthTexture(theme: 'dark' | 'light'): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 8;
   return texture;
-}
-
-function buildCoastlineSegments(theme: 'dark' | 'light'): THREE.LineSegments {
-  const atlas = countriesAtlas as any;
-  const bordersGeo = mesh(atlas, atlas.objects.countries) as any;
-  const positions: number[] = [];
-  const radius = 1.004;
-
-  if (bordersGeo && bordersGeo.coordinates) {
-    for (const line of bordersGeo.coordinates as number[][][]) {
-      for (let i = 0; i < line.length - 1; i++) {
-        const [lon1, lat1] = line[i];
-        const [lon2, lat2] = line[i + 1];
-        if (Math.abs(lon2 - lon1) > 90) continue;
-        const v1 = latLonToVector3(lat1, lon1, radius);
-        const v2 = latLonToVector3(lat2, lon2, radius);
-        positions.push(v1.x, v1.y, v1.z, v2.x, v2.y, v2.z);
-      }
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  const mat = new THREE.LineBasicMaterial({
-    color: theme === 'dark' ? '#777451' : '#6B2233',
-    transparent: true,
-    opacity: theme === 'dark' ? 0.52 : 0.35,
-  });
-  return new THREE.LineSegments(geo, mat);
 }
 
 export const GlobeCanvas: React.FC<GlobeCanvasProps> = ({
@@ -182,32 +153,45 @@ export const GlobeCanvas: React.FC<GlobeCanvasProps> = ({
     const sphereGeo = new THREE.SphereGeometry(1, 64, 64);
     const sphereMat = new THREE.MeshPhongMaterial({
       map: earthTexture,
-      specular: new THREE.Color(theme === 'dark' ? '#4B1825' : '#896343'),
-      shininess: theme === 'dark' ? 18 : 10,
+      specular: new THREE.Color(theme === 'dark' ? '#383137' : '#B8ACA0'),
+      shininess: theme === 'dark' ? 12 : 6,
     });
     earthGroup.add(new THREE.Mesh(sphereGeo, sphereMat));
 
-    const coastlines = buildCoastlineSegments(theme);
-    earthGroup.add(coastlines);
-
-    const atmosGeo = new THREE.SphereGeometry(1.045, 48, 48);
+    const atmosGeo = new THREE.SphereGeometry(1.032, 48, 48);
     const atmosMat = new THREE.MeshBasicMaterial({
-      color: theme === 'dark' ? '#4B1825' : '#A85D35',
+      color: theme === 'dark' ? '#772B35' : '#8D7361',
       transparent: true,
-      opacity: theme === 'dark' ? 0.16 : 0.08,
+      opacity: theme === 'dark' ? 0.1 : 0.06,
       side: THREE.BackSide,
     });
     earthGroup.add(new THREE.Mesh(atmosGeo, atmosMat));
+
+    const orbitPoints: THREE.Vector3[] = [];
+    for (let i = 0; i <= 96; i++) {
+      const angle = (i / 96) * Math.PI * 2;
+      orbitPoints.push(new THREE.Vector3(Math.cos(angle) * 1.14, 0, Math.sin(angle) * 1.14));
+    }
+    const orbitGeo = new THREE.BufferGeometry().setFromPoints(orbitPoints);
+    const orbitMat = new THREE.LineBasicMaterial({
+      color: theme === 'dark' ? '#896343' : '#8D7361',
+      transparent: true,
+      opacity: theme === 'dark' ? 0.18 : 0.22,
+    });
+    const orbitRing = new THREE.Line(orbitGeo, orbitMat);
+    orbitRing.rotation.x = 0.28;
+    orbitRing.rotation.z = -0.14;
+    earthGroup.add(orbitRing);
 
     const markerMeshes: THREE.Mesh[] = [];
     const ringMeshes: THREE.Mesh[] = [];
     const nodeVectors: THREE.Vector3[] = [];
 
     nodes.forEach((node) => {
-      const pos = latLonToVector3(node.lat, node.lon, 1.015);
+      const pos = latLonToVector3(node.lat, node.lon, 1.014);
       nodeVectors.push(pos);
 
-      const markerGeo = new THREE.SphereGeometry(0.026, 16, 16);
+      const markerGeo = new THREE.SphereGeometry(0.021, 16, 16);
       const markerMat = new THREE.MeshBasicMaterial({
         color: node.id === selectedIdRef.current ? '#E8E1DA' : '#A85D35',
       });
@@ -217,11 +201,11 @@ export const GlobeCanvas: React.FC<GlobeCanvasProps> = ({
       earthGroup.add(marker);
       markerMeshes.push(marker);
 
-      const ringGeo = new THREE.RingGeometry(0.036, 0.048, 24);
+      const ringGeo = new THREE.RingGeometry(0.03, 0.037, 28);
       const ringMat = new THREE.MeshBasicMaterial({
-        color: '#A34A48',
+        color: theme === 'dark' ? '#A34A48' : '#6B2233',
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.65,
         side: THREE.DoubleSide,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
@@ -239,13 +223,13 @@ export const GlobeCanvas: React.FC<GlobeCanvasProps> = ({
         .add(b)
         .multiplyScalar(0.5)
         .normalize()
-        .multiplyScalar(1.22);
+        .multiplyScalar(1.24);
       const curve = new THREE.QuadraticBezierCurve3(a, mid, b);
-      const arcGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(44));
+      const arcGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(56));
       const arcMat = new THREE.LineBasicMaterial({
-        color: i % 2 === 0 ? '#A34A48' : '#896343',
+        color: theme === 'dark' ? '#A85D35' : '#6B2233',
         transparent: true,
-        opacity: 0.64,
+        opacity: theme === 'dark' ? 0.42 : 0.36,
       });
       earthGroup.add(new THREE.Line(arcGeo, arcMat));
     }
@@ -316,11 +300,12 @@ export const GlobeCanvas: React.FC<GlobeCanvasProps> = ({
       tick += 0.04;
       markerMeshes.forEach((m, idx) => {
         const node = m.userData.node as GlobeNode;
-        const active = node.id === selectedIdRef.current || node.id === hoveredId;
-        const scale = active ? 1.45 : 1.0;
+        const isSelected = node.id === selectedIdRef.current;
+        const active = isSelected || node.id === hoveredId;
+        const scale = active ? 1.38 : 1.0;
         m.scale.setScalar(scale);
         (m.material as THREE.MeshBasicMaterial).color.set(
-          node.id === selectedIdRef.current
+          isSelected
             ? theme === 'dark'
               ? '#E8E1DA'
               : '#6B2233'
@@ -328,8 +313,8 @@ export const GlobeCanvas: React.FC<GlobeCanvasProps> = ({
             ? '#A34A48'
             : '#A85D35'
         );
-        const pulse = 1 + Math.sin(tick + idx) * 0.22;
-        ringMeshes[idx].scale.setScalar(active ? 1.55 : pulse);
+        const pulse = active ? 1.32 + Math.sin(tick + idx) * 0.14 : 1.0;
+        ringMeshes[idx].scale.setScalar(pulse);
       });
       controls.update();
       renderer.render(scene, camera);
