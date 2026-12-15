@@ -571,7 +571,13 @@ export function App() {
                 />
               )}
               {activePage === 'evidence' && (
-                <EvidenceExplorerPage alert={selectedAlert} run={selectedRun} />
+                <EvidenceExplorerPage
+                  alert={selectedAlert}
+                  run={selectedRun}
+                  alerts={SAMPLE_ALERTS}
+                  onSwitchAlert={setSelectedAlertId}
+                  onRunInvestigation={handleStartInvestigation}
+                />
               )}
               {activePage === 'workflow' && (
                 <AgentWorkflowPage

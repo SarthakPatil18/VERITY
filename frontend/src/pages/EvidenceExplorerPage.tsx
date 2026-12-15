@@ -1,43 +1,126 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Play, Search } from 'lucide-react';
 import type { AlertRecord, EvidenceItem, InvestigationRunState } from '../types/verity';
 import { EntityRelationshipGraph } from '../components/InteractiveCharts';
 
 interface EvidenceExplorerPageProps {
   alert: AlertRecord;
   run: InvestigationRunState;
+  alerts?: AlertRecord[];
+  onSwitchAlert?: (alertId: string) => void;
+  onRunInvestigation?: () => void;
 }
 
 export const EvidenceExplorerPage: React.FC<EvidenceExplorerPageProps> = ({
   alert,
   run,
+  alerts = [],
+  onSwitchAlert,
+  onRunInvestigation,
 }) => {
-  const evidence = run.evidenceCollected;
+  const [roundFilter, setRoundFilter] = useState<'ALL' | 0 | 1 | 2>('ALL');
+  const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<EvidenceItem | null>(
-    evidence[0] || null
+    run.evidenceCollected[0] || null
   );
 
+  const filteredEvidence = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return run.evidenceCollected.filter((ev) => {
+      if (roundFilter !== 'ALL' && ev.round !== roundFilter) return false;
+      if (!q) return true;
+      return (
+        ev.id.toLowerCase().includes(q) ||
+        ev.action.toLowerCase().includes(q) ||
+        ev.relationship.toLowerCase().includes(q) ||
+        ev.sourceIp.toLowerCase().includes(q) ||
+        ev.destinationIp.toLowerCase().includes(q)
+      );
+    });
+  }, [query, roundFilter, run.evidenceCollected]);
+
   const activeItem =
-    evidence.find((e) => e.id === selected?.id) || evidence[0] || null;
+    filteredEvidence.find((e) => e.id === selected?.id) ||
+    filteredEvidence[0] ||
+    null;
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#383137] bg-[#201D21] px-4 py-3 text-xs">
-        <div>
-          <span className="text-[#77716F]">Active Case: </span>
-          <span className="font-mono font-semibold text-[#E8E1DA]">{alert.id}</span>
-          <span className="ml-3 text-[#77716F]">
-            Evidence Records:{' '}
-            <span className="font-mono text-[#E8E1DA]">{evidence.length}</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-[#383137] bg-[#201D21] px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          {alerts.length > 0 && onSwitchAlert ? (
+            <label className="flex items-center gap-2">
+              <span className="text-[#77716F]">Case:</span>
+              <select
+                value={alert.id}
+                onChange={(e) => onSwitchAlert(e.target.value)}
+                className="rounded border border-[#383137] bg-[#100F12] px-2.5 py-1 font-mono text-xs text-[#E8E1DA] cursor-pointer"
+              >
+                {alerts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.id} · {a.eventType}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <div>
+              <span className="text-[#77716F]">Active Case: </span>
+              <span className="font-mono font-semibold text-[#E8E1DA]">{alert.id}</span>
+            </div>
+          )}
+
+          <span className="text-[#77716F]">
+            Records:{' '}
+            <span className="font-mono text-[#E8E1DA]">
+              {filteredEvidence.length}/{run.evidenceCollected.length}
+            </span>
           </span>
         </div>
-        <span className="font-mono text-[11px] text-[#A69B96]">
-          Every record is traceable to source file and row index
-        </span>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded border border-[#383137] bg-[#171519] p-0.5 font-mono text-[11px]">
+            {(['ALL', 0, 1, 2] as const).map((r) => (
+              <button
+                key={String(r)}
+                onClick={() => setRoundFilter(r)}
+                className={`rounded px-2 py-0.5 transition-colors cursor-pointer ${
+                  roundFilter === r
+                    ? 'bg-[#4B1825] text-[#E8E1DA]'
+                    : 'text-[#A69B96] hover:text-[#E8E1DA]'
+                }`}
+              >
+                {r === 'ALL' ? 'All' : `R${r}`}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#77716F]" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter ID, IP, action..."
+              className="w-44 rounded border border-[#383137] bg-[#100F12] py-1 pl-7 pr-2 font-mono text-[11px] text-[#E8E1DA] placeholder-[#77716F]"
+            />
+          </div>
+
+          {onRunInvestigation && run.status === 'Pending' && (
+            <button
+              onClick={onRunInvestigation}
+              className="inline-flex items-center gap-1.5 rounded border border-[#772B35] bg-[#4B1825] px-2.5 py-1 text-[11px] font-medium text-[#E8E1DA] hover:bg-[#772B35] cursor-pointer"
+            >
+              <Play className="h-3 w-3" />
+              Expand Context
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Interactive Relationship Graph */}
       <EntityRelationshipGraph
-        evidence={evidence}
+        evidence={filteredEvidence.length > 0 ? filteredEvidence : run.evidenceCollected}
         selectedId={activeItem?.id || null}
         onSelectEvidence={(item) => setSelected(item)}
       />
@@ -56,7 +139,7 @@ export const EvidenceExplorerPage: React.FC<EvidenceExplorerPageProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#383137]/60">
-                {evidence.map((ev) => {
+                {filteredEvidence.map((ev) => {
                   const isSel = activeItem?.id === ev.id;
                   return (
                     <tr
@@ -84,6 +167,13 @@ export const EvidenceExplorerPage: React.FC<EvidenceExplorerPageProps> = ({
                     </tr>
                   );
                 })}
+                {filteredEvidence.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="px-3 py-6 text-center text-xs text-[#77716F]">
+                      No evidence records match the current filter.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
