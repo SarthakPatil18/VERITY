@@ -147,39 +147,36 @@ export function App() {
     }
   }, [theme]);
 
-  useEffect(() => {
-    let active = true;
-    fetchHealth()
-      .then(async (health) => {
-        if (!active) return;
-        setBackendConnected(health.status === 'ok');
-        setBackendHealth(health);
-        const [datasetsRes, modelsRes, experimentsRes] = await Promise.allSettled([
-          fetchDatasets(),
-          fetchModels(),
-          fetchExperiments(),
-        ]);
-        if (!active) return;
-        if (datasetsRes.status === 'fulfilled') {
-          setBackendDatasets(datasetsRes.value.items);
+  const refreshBackend = useCallback(async () => {
+    try {
+      const health = await fetchHealth();
+      setBackendConnected(health.status === 'ok');
+      setBackendHealth(health);
+      const [datasetsRes, modelsRes, experimentsRes] = await Promise.allSettled([
+        fetchDatasets(),
+        fetchModels(),
+        fetchExperiments(),
+      ]);
+      if (datasetsRes.status === 'fulfilled') {
+        setBackendDatasets(datasetsRes.value.items);
+      }
+      if (modelsRes.status === 'fulfilled') {
+        setBackendModels(modelsRes.value.items);
+        if (modelsRes.value.items.length > 0) {
+          setSelectedModelId((prev) => prev || modelsRes.value.items[0].model_id);
         }
-        if (modelsRes.status === 'fulfilled') {
-          setBackendModels(modelsRes.value.items);
-          if (modelsRes.value.items.length > 0) {
-            setSelectedModelId((prev) => prev || modelsRes.value.items[0].model_id);
-          }
-        }
-        if (experimentsRes.status === 'fulfilled') {
-          setBackendExperiments(experimentsRes.value.items);
-        }
-      })
-      .catch(() => {
-        if (active) setBackendConnected(false);
-      });
-    return () => {
-      active = false;
-    };
+      }
+      if (experimentsRes.status === 'fulfilled') {
+        setBackendExperiments(experimentsRes.value.items);
+      }
+    } catch {
+      setBackendConnected(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void refreshBackend();
+  }, [refreshBackend]);
 
   const selectedAlert =
     SAMPLE_ALERTS.find((a) => a.id === selectedAlertId) || SAMPLE_ALERTS[0];
@@ -605,6 +602,7 @@ export function App() {
                   models={backendModels}
                   selectedModelId={selectedModelId}
                   onSelectModelId={setSelectedModelId}
+                  onRefreshBackend={refreshBackend}
                 />
               )}
             </main>
