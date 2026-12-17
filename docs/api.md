@@ -113,6 +113,8 @@ Sending both, or sending a ground-truth key such as `label`, is HTTP 422. A feat
 
 `GET /api/v1/experiments` lists runs. The list omits the per-case log (`cases_omitted` and `case_count` replace it). `GET /api/v1/experiments/{experiment_id}` returns config, metrics, limitations, investigation ids, and the case log. That log is where ground-truth labels are joined, after the investigation has finished. Labels are not on the alert or investigation responses.
 
+`POST /api/v1/experiments/compare` runs a paired statistical comparison (`app/evaluation/comparison.py`) between two stored experiment runs (`baseline_experiment_id`, `candidate_experiment_id`, optional `n_bootstrap` and `seed`) that share the same `cohort_sha256`, dataset, model, artifact hash, and calibration method. It returns exact McNemar p-values and seeded paired bootstrap confidence intervals for strict accuracy, needs-review rate, and mean latency.
+
 ## Metrics
 
 `GET /api/v1/metrics` returns definitions and the latest experiment, if one exists.

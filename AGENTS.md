@@ -14,7 +14,7 @@ This file is the engineering contract for the implemented backend. The original 
 
 ## Scope of this repository
 
-This tree is the backend. A later client would call `/api/v1`. It is not part of this repository. The original brief in `docs/project_context.md` is not the implementation spec.
+This repository contains the FastAPI backend (`app/`) and the React/Vite dashboard (`frontend/`) that calls `/api/v1` (with a local sample fallback when offline). The original brief in `docs/project_context.md` is not the implementation spec.
 
 ## Research conditions
 
