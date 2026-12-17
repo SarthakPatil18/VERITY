@@ -589,7 +589,11 @@ export function App() {
                 <AnalyticsPage settings={settings} experiments={backendExperiments} />
               )}
               {activePage === 'reports' && (
-                <ReportsPage alert={selectedAlert} run={selectedRun} />
+                <ReportsPage
+                  alert={selectedAlert}
+                  run={selectedRun}
+                  experiments={backendExperiments}
+                />
               )}
               {activePage === 'settings' && (
                 <SettingsPage
