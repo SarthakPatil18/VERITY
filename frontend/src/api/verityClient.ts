@@ -143,6 +143,41 @@ export interface ApiMetricsResponse {
   limitations: string[];
 }
 
+export interface ApiMcNemarSummary {
+  n_pairs: number;
+  n_a_only: number;
+  n_b_only: number;
+  accuracy_a: number | null;
+  accuracy_b: number | null;
+  accuracy_diff: number | null;
+  p_value: number | null;
+}
+
+export interface ApiBootstrapCI {
+  mean_diff: number | null;
+  ci_low: number | null;
+  ci_high: number | null;
+}
+
+export interface ApiExperimentCompareResponse {
+  baseline_experiment_id: string;
+  candidate_experiment_id: string;
+  condition_a: string | null;
+  condition_b: string | null;
+  cohort_sha256: string | null;
+  n_paired: number;
+  n_bootstrap: number;
+  seed: number;
+  mcnemar_strict_accuracy: ApiMcNemarSummary;
+  mcnemar_both_finalized_accuracy: ApiMcNemarSummary;
+  paired_bootstrap: {
+    strict_accuracy_diff: ApiBootstrapCI;
+    needs_review_rate_diff: ApiBootstrapCI;
+    mean_latency_ms_diff: ApiBootstrapCI;
+  };
+  limitations: string[];
+}
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api/v1').replace(/\/$/, '');
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -219,6 +254,68 @@ export async function runInvestigation(payload: {
   generate_explanation?: boolean;
 }): Promise<ApiInvestigationRecord> {
   return requestJson<ApiInvestigationRecord>('/investigations', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function ingestDataset(
+  datasetId: string,
+  payload: {
+    relative_path: string;
+    name?: string;
+    source?: string;
+    version?: string | null;
+    seed?: number;
+  },
+): Promise<ApiDataset> {
+  return requestJson<ApiDataset>(`/datasets/${encodeURIComponent(datasetId)}/ingest`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function trainModel(payload: {
+  dataset_id: string;
+  name?: string;
+  seed?: number;
+  calibration?: 'sigmoid' | 'isotonic';
+}): Promise<ApiModel> {
+  return requestJson<ApiModel>('/models/train', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createExperiment(payload: {
+  name: string;
+  dataset_id: string;
+  model_id: string;
+  condition:
+    | 'ml_baseline'
+    | 'investigation_no_requery'
+    | 'investigation_bounded_requery'
+    | 'oracle_retrieval';
+  seed?: number;
+  split?: 'test' | 'validation';
+  limit?: number | null;
+  generate_explanation?: boolean;
+  faithfulness_sample_size?: number;
+  allow_repeat?: boolean;
+}): Promise<ApiExperiment> {
+  return requestJson<ApiExperiment>('/experiments', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function compareExperiments(payload: {
+  baseline_experiment_id: string;
+  candidate_experiment_id: string;
+  n_bootstrap?: number;
+  seed?: number;
+}): Promise<ApiExperimentCompareResponse> {
+  return requestJson<ApiExperimentCompareResponse>('/experiments/compare', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
