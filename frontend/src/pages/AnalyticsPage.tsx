@@ -1,6 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, Pause, Play } from 'lucide-react';
-import type { ApiExperiment } from '../api/verityClient';
+import { Activity, GitCompare, Pause, Play } from 'lucide-react';
+import {
+  compareExperiments,
+  type ApiExperiment,
+  type ApiExperimentCompareResponse,
+} from '../api/verityClient';
 import { CALIBRATION_CURVE, FIDELITY_CURVE } from '../data/sampleData';
 import type { VeritySettings } from '../types/verity';
 import {
@@ -27,6 +31,7 @@ interface ConditionRow {
   matrix: { tn: number; fp: number; fn: number; tp: number };
   calOffset: number;
   fidBoost: number;
+  reliabilityBins?: { bin: number; empirical: number; count: number }[];
 }
 
 const CONDITIONS: ConditionRow[] = [
@@ -120,6 +125,25 @@ function buildConditionRows(experiments: ApiExperiment[]): {
     const cal = m.calibration;
     const inv = m.investigation;
     const faith = m.faithfulness;
+    const cm = cls?.confusion_matrix as Record<string, unknown> | undefined;
+    const rawBins = Array.isArray(cal?.reliability_bins)
+      ? (cal.reliability_bins as Array<Record<string, unknown>>)
+      : [];
+    const reliabilityBins =
+      rawBins.length > 0
+        ? rawBins
+            .filter(
+              (b) =>
+                typeof b.mean_predicted === 'number' &&
+                typeof b.fraction_positive === 'number' &&
+                typeof b.count === 'number',
+            )
+            .map((b) => ({
+              bin: Number((b.mean_predicted as number).toFixed(3)),
+              empirical: Number((b.fraction_positive as number).toFixed(3)),
+              count: Number(b.count),
+            }))
+        : undefined;
     return {
       ...fallback,
       id: meta.id,
@@ -155,6 +179,15 @@ function buildConditionRows(experiments: ApiExperiment[]): {
           : typeof inv?.mean_requery_rounds === 'number'
             ? inv.mean_requery_rounds.toFixed(1)
             : fallback.requeries,
+      matrix:
+        cm &&
+        typeof cm.tn === 'number' &&
+        typeof cm.fp === 'number' &&
+        typeof cm.fn === 'number' &&
+        typeof cm.tp === 'number'
+          ? { tn: cm.tn, fp: cm.fp, fn: cm.fn, tp: cm.tp }
+          : fallback.matrix,
+      reliabilityBins,
     };
   });
   return { rows, isLive: true };
@@ -171,6 +204,35 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const [selectedCondition, setSelectedCondition] = useState<string>('C');
   const [livePulse, setLivePulse] = useState<boolean>(!isLive);
   const [pulseTick, setPulseTick] = useState<number>(0);
+  const [baselineExpId, setBaselineExpId] = useState<string>('');
+  const [candidateExpId, setCandidateExpId] = useState<string>('');
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [compareResult, setCompareResult] = useState<ApiExperimentCompareResponse | null>(null);
+
+  useEffect(() => {
+    if (experiments.length >= 2) {
+      if (!baselineExpId) setBaselineExpId(experiments[experiments.length - 1].experiment_id);
+      if (!candidateExpId) setCandidateExpId(experiments[0].experiment_id);
+    }
+  }, [experiments, baselineExpId, candidateExpId]);
+
+  const handleCompare = async () => {
+    if (!baselineExpId || !candidateExpId) return;
+    setCompareLoading(true);
+    setCompareError(null);
+    try {
+      const res = await compareExperiments({
+        baseline_experiment_id: baselineExpId,
+        candidate_experiment_id: candidateExpId,
+      });
+      setCompareResult(res);
+    } catch (err) {
+      setCompareError(err instanceof Error ? err.message : 'Comparison failed.');
+    } finally {
+      setCompareLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!livePulse || isLive) return;
@@ -194,16 +256,17 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
   const activeCond =
     conditionRows.find((c) => c.id === selectedCondition) || conditionRows[2];
 
-  const activeCalibrationCurve = useMemo(
-    () =>
-      CALIBRATION_CURVE.map((pt, idx) => ({
-        ...pt,
-        empirical: Number(
-          Math.min(0.98, Math.max(0.02, pt.empirical + activeCond.calOffset * (1 - idx * 0.12))).toFixed(2)
-        ),
-      })),
-    [activeCond.calOffset]
-  );
+  const activeCalibrationCurve = useMemo(() => {
+    if (activeCond.reliabilityBins && activeCond.reliabilityBins.length > 0) {
+      return activeCond.reliabilityBins;
+    }
+    return CALIBRATION_CURVE.map((pt, idx) => ({
+      ...pt,
+      empirical: Number(
+        Math.min(0.98, Math.max(0.02, pt.empirical + activeCond.calOffset * (1 - idx * 0.12))).toFixed(2)
+      ),
+    }));
+  }, [activeCond.calOffset, activeCond.reliabilityBins]);
 
   const activeFidelityCurve = useMemo(
     () =>
@@ -471,6 +534,101 @@ export const AnalyticsPage: React.FC<AnalyticsPageProps> = ({
             </div>
           </dl>
         </div>
+      </div>
+
+      {/* 5. Paired Statistical Comparison */}
+      <div className="rounded border border-[#383137] bg-[#201D21] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <GitCompare className="h-4 w-4 text-[#A85D35]" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[#A69B96]">
+              5. Paired Statistical Comparison (Exact McNemar &amp; Bootstrap CI)
+            </h3>
+          </div>
+          {experiments.length >= 2 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <select
+                value={baselineExpId}
+                onChange={(e) => setBaselineExpId(e.target.value)}
+                className="rounded border border-[#383137] bg-[#171519] px-2 py-1 font-mono text-[#E8E1DA]"
+              >
+                {experiments.map((exp) => (
+                  <option key={exp.experiment_id} value={exp.experiment_id}>
+                    Base: {exp.name} ({exp.condition})
+                  </option>
+                ))}
+              </select>
+              <select
+                value={candidateExpId}
+                onChange={(e) => setCandidateExpId(e.target.value)}
+                className="rounded border border-[#383137] bg-[#171519] px-2 py-1 font-mono text-[#E8E1DA]"
+              >
+                {experiments.map((exp) => (
+                  <option key={exp.experiment_id} value={exp.experiment_id}>
+                    Cand: {exp.name} ({exp.condition})
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={handleCompare}
+                disabled={compareLoading || baselineExpId === candidateExpId}
+                className="rounded bg-[#A85D35] px-3 py-1 font-mono text-[11px] font-semibold text-[#171519] hover:bg-[#b86d45] disabled:opacity-50 cursor-pointer"
+              >
+                {compareLoading ? 'Comparing…' : 'Run Comparison'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {experiments.length < 2 ? (
+          <p className="mt-3 text-xs text-[#77716F]">
+            Run at least two compatible experiments on the same cohort to compute McNemar&apos;s exact test and 95% paired bootstrap confidence intervals.
+          </p>
+        ) : compareError ? (
+          <p className="mt-3 rounded border border-[#A85D35]/50 bg-[#171519] px-3 py-2 text-xs text-[#A85D35]">
+            {compareError}
+          </p>
+        ) : compareResult ? (
+          <div className="mt-3 grid grid-cols-1 gap-3 text-xs md:grid-cols-3">
+            <div className="rounded border border-[#383137] bg-[#171519] p-3">
+              <div className="text-[#77716F]">McNemar Strict Accuracy (n={compareResult.n_paired})</div>
+              <div className="mt-1 font-mono text-sm text-[#E8E1DA]">
+                p = {compareResult.mcnemar_strict_accuracy.p_value?.toFixed(4) ?? 'N/A'}
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-[#A69B96]">
+                Diff: {((compareResult.mcnemar_strict_accuracy.accuracy_diff ?? 0) * 100).toFixed(2)}%
+              </div>
+            </div>
+            <div className="rounded border border-[#383137] bg-[#171519] p-3">
+              <div className="text-[#77716F]">95% Bootstrap CI (Strict Acc)</div>
+              <div className="mt-1 font-mono text-sm text-[#E8E1DA]">
+                [
+                {((compareResult.paired_bootstrap.strict_accuracy_diff.ci_low ?? 0) * 100).toFixed(2)}
+                %,{' '}
+                {((compareResult.paired_bootstrap.strict_accuracy_diff.ci_high ?? 0) * 100).toFixed(2)}
+                %]
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-[#A69B96]">
+                Needs-Review Δ:{' '}
+                {((compareResult.paired_bootstrap.needs_review_rate_diff.mean_diff ?? 0) * 100).toFixed(2)}%
+              </div>
+            </div>
+            <div className="rounded border border-[#383137] bg-[#171519] p-3">
+              <div className="text-[#77716F]">Mean Latency Diff (95% CI)</div>
+              <div className="mt-1 font-mono text-sm text-[#E8E1DA]">
+                {compareResult.paired_bootstrap.mean_latency_ms_diff.mean_diff?.toFixed(1) ?? 'N/A'} ms
+              </div>
+              <div className="mt-1 font-mono text-[11px] text-[#A69B96]">
+                [{compareResult.paired_bootstrap.mean_latency_ms_diff.ci_low?.toFixed(1) ?? 'N/A'},{' '}
+                {compareResult.paired_bootstrap.mean_latency_ms_diff.ci_high?.toFixed(1) ?? 'N/A'}] ms
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-3 text-xs text-[#77716F]">
+            Select two stored runs above and click <span className="font-mono text-[#E8E1DA]">Run Comparison</span>.
+          </p>
+        )}
       </div>
     </div>
   );
