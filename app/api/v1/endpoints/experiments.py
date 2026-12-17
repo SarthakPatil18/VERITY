@@ -6,6 +6,8 @@ from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import get_experiment_service
 from app.schemas.experiment import (
+    ExperimentCompareRequest,
+    ExperimentCompareResponse,
     ExperimentCreateRequest,
     ExperimentListResponse,
     ExperimentResponse,
@@ -31,6 +33,20 @@ def create_experiment(
     service: ExperimentService = Depends(get_experiment_service),
 ) -> ExperimentResponse:
     return service.run(body)
+
+
+@router.post("/compare", response_model=ExperimentCompareResponse)
+def compare_experiments(
+    body: ExperimentCompareRequest,
+    service: ExperimentService = Depends(get_experiment_service),
+) -> ExperimentCompareResponse:
+    result = service.compare(
+        body.baseline_experiment_id,
+        body.candidate_experiment_id,
+        n_bootstrap=body.n_bootstrap,
+        seed=body.seed,
+    )
+    return ExperimentCompareResponse(**result)
 
 
 @router.get("/{experiment_id}", response_model=ExperimentResponse)

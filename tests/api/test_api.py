@@ -140,6 +140,45 @@ def test_dataset_model_alert_investigation_and_experiment(client, settings, synt
     assert detail.status_code == 200
     assert "ground_truth_label" in detail.text
 
+    bounded_exp = client.post(
+        "/api/v1/experiments",
+        json={
+            "name": "bounded-smoke",
+            "dataset_id": "synthetic",
+            "model_id": model["model_id"],
+            "condition": "investigation_bounded_requery",
+            "seed": 42,
+            "limit": 4,
+        },
+    )
+    assert bounded_exp.status_code == 201, bounded_exp.text
+    compared = client.post(
+        "/api/v1/experiments/compare",
+        json={
+            "baseline_experiment_id": experiment.json()["experiment_id"],
+            "candidate_experiment_id": bounded_exp.json()["experiment_id"],
+            "n_bootstrap": 200,
+            "seed": 42,
+        },
+    )
+    assert compared.status_code == 200, compared.text
+    cmp_body = compared.json()
+    assert cmp_body["n_paired"] == 4
+    assert cmp_body["condition_a"] == "ml_baseline"
+    assert cmp_body["condition_b"] == "investigation_bounded_requery"
+    assert "mcnemar_strict_accuracy" in cmp_body
+    assert "paired_bootstrap" in cmp_body
+    assert (
+        client.post(
+            "/api/v1/experiments/compare",
+            json={
+                "baseline_experiment_id": experiment.json()["experiment_id"],
+                "candidate_experiment_id": "missing",
+            },
+        ).status_code
+        == 404
+    )
+
 
 def test_invalid_input(client, synthetic_csv) -> None:
     del synthetic_csv

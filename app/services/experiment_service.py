@@ -17,6 +17,7 @@ from app.core.exceptions import ConflictError, ExperimentError, NotFoundError, V
 from app.core.logging import bind_correlation, log_event
 from app.core.timeutil import utcnow
 from app.evaluation.cohort import cohort_digest, run_fingerprint, select_cohort
+from app.evaluation.comparison import compare_experiments
 from app.evaluation.faithfulness import evaluate_fidelity
 from app.evaluation.metrics import experiment_metrics
 from app.schemas.experiment import ExperimentCreateRequest, ExperimentResponse
@@ -407,6 +408,32 @@ class ExperimentService:
         if not rows:
             return None
         return _to_response(rows[0])
+
+    def compare(
+        self,
+        baseline_experiment_id: str,
+        candidate_experiment_id: str,
+        *,
+        n_bootstrap: int = 1000,
+        seed: int = 42,
+    ) -> dict:
+        """Run paired statistical comparison between two stored experiment runs."""
+        exp_a = self.get(baseline_experiment_id).model_dump()
+        exp_b = self.get(candidate_experiment_id).model_dump()
+        try:
+            result = compare_experiments(
+                exp_a,
+                exp_b,
+                n_bootstrap=n_bootstrap,
+                seed=seed,
+            )
+        except ValueError as exc:
+            raise ExperimentError(str(exc)) from exc
+        return {
+            "baseline_experiment_id": baseline_experiment_id,
+            "candidate_experiment_id": candidate_experiment_id,
+            **result,
+        }
 
 
 def _log_experiment(
